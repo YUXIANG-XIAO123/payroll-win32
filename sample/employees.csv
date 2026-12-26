@@ -1,0 +1,9 @@
+employee_id,id_card,name,gender,position_level,active
+T0001,TEST-ID-0001,张测试,男,1,1
+T0002,TEST-ID-0002,李样例,女,1,1
+T0003,TEST-ID-0003,王演示,男,3,1
+T0004,TEST-ID-0004,赵加班,女,3,1
+T0005,TEST-ID-0005,钱全勤,男,5,1
+T0006,TEST-ID-0006,孙请假,女,2,1
+T0007,TEST-ID-0007,周离职,男,4,0
+T0008,TEST-ID-0008,吴高级,其他,10,1

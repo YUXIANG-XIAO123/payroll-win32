@@ -1,0 +1,51 @@
+// PayrollWin32 · 资源脚本（M1）
+// 说明：
+//   1. 本脚本只包含应用程序清单与版本信息，不引用任何外部图标/位图文件，保证资源编译自洽；
+//      图标等资源待 M5 发布前再补充。
+//   2. 应用程序清单在此通过 RT_MANIFEST 嵌入可执行文件。
+//      若工程改用链接器 /MANIFESTINPUT 注入 res\app.manifest，
+//      请删除下方 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST 一行，
+//      避免 MANIFEST 资源重复（CVT1100 / LNK1123）。
+//   3. 所有字符串字面量保持 ASCII，避免不同代码页下 rc.exe 的解析差异。
+
+#include <winresrc.h>
+#include <winver.h>
+
+#pragma code_page(65001)
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "res\\app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "PayrollWin32"
+            VALUE "FileDescription", "PayrollWin32 - Employee Payroll and Attendance Management System"
+            VALUE "FileVersion", "1.0.0.0"
+            VALUE "InternalName", "PayrollWin32"
+            VALUE "LegalCopyright", "Copyright (C) 2026 PayrollWin32"
+            VALUE "OriginalFilename", "PayrollWin32.exe"
+            VALUE "ProductName", "PayrollWin32"
+            VALUE "ProductVersion", "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

@@ -14,16 +14,18 @@
 
 ### M1 · 工程骨架（下一个工作日）
 
-- [ ] 新建 `PayrollWin32.sln`（VS 2022 / v143 / x64，Debug + Release）
-- [ ] 引入 `third_party/sqlite/sqlite3.c/.h`（3.4x amalgamation）
-- [ ] 编译选项 `/std:c++17 /W4 /permissive- /utf-8`，清单启用 Common Controls v6 + PerMonitorV2 DPI
-- [ ] `wWinMain` 主窗口：左侧导航 + 右侧页面容器 + 底部状态栏 + 角色切换
-- [ ] 页面占位切换正常；窗口可缩放，DPI 100%/125%/150% 显示正常
-- [ ] 最简测试工程 `tests/` 可编译运行
+- [x] 新建 `PayrollWin32.sln`（VS 2022 / v143 / x64，Debug + Release）
+- [x] `PayrollWin32` 工程：主窗口骨架源文件、资源清单、RC 清单嵌入
+- [x] `PayrollCoreTests` 测试工程：`src/core` 规则 + `tests/test_core.cpp`
+- [x] 编译选项 `/std:c++17 /W4 /permissive- /utf-8`，清单启用 Common Controls v6 + PerMonitorV2 DPI
+- [x] `wWinMain` 主窗口：左侧导航 + 右侧页面容器 + 底部状态栏 + 角色切换
+- [ ] 页面占位切换正常；窗口可缩放，DPI 100%/125%/150% 显示正常（待运行验证）
+- [ ] `Debug|x64` 编译通过并运行验证（待 VS 构建确认）
 - **DoD**：`Debug|x64` 生成成功，无警告错误；启动后可见主框架并切换全部占位页面
 
 ### M2 · 核心业务、数据层与测试
 
+- [ ] 引入 SQLite（优先官方 amalgamation；若网络不可用，可改用 Windows SDK 自带的 `winsqlite3`，M2 开始时定）
 - [ ] `core`：Employee / AttendanceRecord / PayrollItem / Complaint 模型与金额规则
 - [ ] `data`：SQLite 封装、事务 RAII、建表/初始化数据、各 Repository、Online Backup
 - [ ] `app`：EmployeeService / AttendanceService / PayrollService / ComplaintService / ReportService
