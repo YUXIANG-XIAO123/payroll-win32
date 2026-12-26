@@ -12,7 +12,7 @@
 - [x] GitHub 远端建仓并推送首个提交（2026-12-26，公开仓库 `YUXIANG-XIAO123/payroll-win32`）
 - 备份：旧工程 `D:\EmployeeAttendanceSystem`、`D:\EmployeeSystem` 保持只读，不修改
 
-### M1 · 工程骨架（下一个工作日）
+### M1 · 工程骨架（2026-12-26 完成，DPI 多倍率待抽测）
 
 - [x] 新建 `PayrollWin32.sln`（VS 2022 / v143 / x64，Debug + Release）
 - [x] `PayrollWin32` 工程：主窗口骨架源文件、资源清单、RC 清单嵌入
@@ -20,8 +20,8 @@
 - [x] 编译选项 `/std:c++17 /W4 /permissive- /utf-8`，清单启用 Common Controls v6 + PerMonitorV2 DPI
 - [x] `wWinMain` 主窗口：左侧导航 + 右侧页面容器 + 底部状态栏 + 角色切换
 - [x] 主窗口已启动运行：角色下拉、左侧导航切页、右侧占位与底部状态栏正常（2026-12-26 实机截图）
-- [ ] 测试工程编译通过（test_core.cpp 补 `using namespace payroll::core;` 后待重新生成）
-- [ ] DPI 100% / 125% / 150% 显示验证
+- [x] `PayrollCoreTests` 编译并运行通过：289 checks / 0 failures，`ALL TESTS PASSED`
+- [ ] DPI 125% / 150% 抽测（100% 下显示与缩放正常）
 - **DoD**：`Debug|x64` 生成成功，无警告错误；启动后可见主框架并切换全部占位页面
 
 ### M2 · 核心业务、数据层与测试
