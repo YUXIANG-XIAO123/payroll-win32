@@ -9,7 +9,7 @@
 - [x] 仓库初始化、目录骨架、`.gitignore`
 - [x] 需求规格 / 数据库设计 / 架构设计 / 路线图
 - [x] `db/schema.sql` 初版
-- [ ] GitHub 远端建仓并推送首个提交（待账号登录后执行）
+- [x] GitHub 远端建仓并推送首个提交（2026-12-26，私有仓库 `YUXIANG-XIAO123/payroll-win32`）
 - 备份：旧工程 `D:\EmployeeAttendanceSystem`、`D:\EmployeeSystem` 保持只读，不修改
 
 ### M1 · 工程骨架（下一个工作日）
