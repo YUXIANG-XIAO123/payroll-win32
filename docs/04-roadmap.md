@@ -20,7 +20,8 @@
 - [x] 编译选项 `/std:c++17 /W4 /permissive- /utf-8`，清单启用 Common Controls v6 + PerMonitorV2 DPI
 - [x] `wWinMain` 主窗口：左侧导航 + 右侧页面容器 + 底部状态栏 + 角色切换
 - [ ] 页面占位切换正常；窗口可缩放，DPI 100%/125%/150% 显示正常（待运行验证）
-- [ ] `Debug|x64` 编译通过并运行验证（待 VS 构建确认）
+- [x] `Debug|x64` 编译通过，生成 `build\x64\Debug\PayrollWin32.exe`
+- [ ] 启动运行与页面切换验证（已修复启动时 InitCommonControlsEx 误判，待重新生成确认）
 - **DoD**：`Debug|x64` 生成成功，无警告错误；启动后可见主框架并切换全部占位页面
 
 ### M2 · 核心业务、数据层与测试

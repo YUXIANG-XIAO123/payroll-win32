@@ -18,15 +18,14 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPWSTR, _I
     // 若进程已由清单设置 DPI 感知，本次调用按文档返回失败（无副作用），故忽略返回值。
     (void)SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    // 初始化公共控件（状态栏等）；Common Controls v6 由清单启用
+    // 初始化公共控件（状态栏、列表视图）；Common Controls v6 由清单启用。
+    // 清单生效时系统已加载 ComCtl32 v6，个别环境下该调用仍可能返回 FALSE，
+    // 此时控件类通常已经可用，因此不再把它当作致命错误，交给后续窗口创建结果判断。
     INITCOMMONCONTROLSEX commonControls{};
     commonControls.dwSize = sizeof(commonControls);
-    commonControls.dwICC = ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES |
-                           ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES;
+    commonControls.dwICC = ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES;
     if (InitCommonControlsEx(&commonControls) == FALSE) {
-        MessageBoxW(nullptr, L"初始化公共控件失败，程序无法启动。", kAppTitle,
-                    MB_OK | MB_ICONERROR);
-        return 1;
+        OutputDebugStringW(L"[PayrollWin32] InitCommonControlsEx returned FALSE, continuing\n");
     }
 
     payroll::ui::MainWindow mainWindow;
