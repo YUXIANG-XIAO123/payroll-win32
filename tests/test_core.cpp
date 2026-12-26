@@ -18,6 +18,8 @@
 #include "../src/core/model.h"
 #include "../src/core/salary_rules.h"
 
+using namespace payroll::core;
+
 namespace {
 
 int g_checks = 0;
