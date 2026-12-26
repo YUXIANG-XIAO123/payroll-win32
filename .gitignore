@@ -1,0 +1,51 @@
+# Visual Studio / MSVC
+.vs/
+x64/
+x86/
+Debug/
+Release/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.pdb
+*.obj
+*.ilk
+*.idb
+*.tlog
+*.lastbuildstate
+*.recipe
+*.aps
+*.ncb
+*.plg
+ipch/
+*.ipch
+Build/
+
+# Build outputs
+build/
+out/
+*.exe
+*.dll
+*.lib
+*.exp
+
+# Runtime data (local databases / backups)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+backup/
+data/
+*.bak
+*.bak-*
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+*.swp
+.idea/
+.vscode/
