@@ -66,4 +66,4 @@
   - `PayrollCoreTests.exe`：289 checks / 0 failures
   - `PayrollM2Tests.exe`：data PASS、app 552 checks / 0 failures
 - 发布压缩包：`build\release\PayrollWin32-v1.0.0-win64.zip`（含 exe、README、LICENSE、CHANGELOG）
-- 待办：在 GitHub 上创建 v1.0.0 Release 并上传压缩包 / exe；自定义应用图标未做
+- 已发布 GitHub Release v1.0.0（2026-12-27）：https://github.com/YUXIANG-XIAO123/payroll-win32/releases/tag/v1.0.0 ，附件 `PayrollWin32.exe` 与 `PayrollWin32-v1.0.0-win64.zip`；自定义应用图标未做

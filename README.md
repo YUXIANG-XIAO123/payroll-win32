@@ -91,7 +91,7 @@ third_party/     第三方说明（当前未引入第三方源码）
 - [x] M4 报表（汇总/图表/CSV 导出）与系统管理（备份/审计）
 - [x] M5 Release | x64 构建与测试通过（289 + 552 项检查 0 失败），发布包 `build\release\PayrollWin32-v1.0.0-win64.zip`
 - [x] v1.0.0 标签
-- [ ] GitHub Release 页面与附件上传（需要 gh 登录或网页操作）
+- [x] GitHub Release v1.0.0 已发布：https://github.com/YUXIANG-XIAO123/payroll-win32/releases/tag/v1.0.0
 
 ## 已知限制
 
