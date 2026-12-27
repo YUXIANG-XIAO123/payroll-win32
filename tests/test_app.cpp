@@ -302,7 +302,7 @@ bool isBackupFileName(const std::string& name) {
         return false;
     }
     pos += 6;
-    if (name.size() == pos + 4 && name.compare(pos, 4, ".db") == 0) {
+    if (name.size() == pos + 3 && name.compare(pos, 3, ".db") == 0) {
         return true;
     }
     if (name.size() >= pos + 5 && name[pos] == '-') {
