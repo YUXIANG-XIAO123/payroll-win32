@@ -233,8 +233,9 @@ bool MainWindow::OnCreate() {
         return false;
     }
 
-    for (const wchar_t* title : kPageTitles) {
-        SendMessageW(m_nav, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(title));
+    BuildPagePlan();
+    for (const std::wstring& title : m_navTitles) {
+        SendMessageW(m_nav, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(title.c_str()));
     }
 
     ApplyFonts();
@@ -242,29 +243,103 @@ bool MainWindow::OnCreate() {
         return false;
     }
     Layout();
-    SelectPage(static_cast<int>(NavPage::Dashboard));
+    SelectPage(0);
+    return true;
+}
+
+const wchar_t* MainWindow::PageTitleFor(NavPage page) const {
+    if (m_currentRole == UserRole::Employee) {
+        switch (page) {
+        case NavPage::Employees:
+            return L"我的信息";
+        case NavPage::Attendance:
+            return L"我的考勤";
+        case NavPage::MonthlySettlement:
+            return L"我的薪酬";
+        case NavPage::Complaints:
+            return L"我的投诉";
+        default:
+            break;
+        }
+    }
+    const std::size_t index = static_cast<std::size_t>(page);
+    return index < std::size(kPageTitles) ? kPageTitles[index] : L"";
+}
+
+void MainWindow::BuildPagePlan() {
+    m_navPages.clear();
+    m_navTitles.clear();
+    auto addPage = [this](NavPage page) {
+        m_navPages.push_back(static_cast<int>(page));
+        m_navTitles.push_back(PageTitleFor(page));
+    };
+
+    if (m_currentRole == UserRole::Admin) {
+        addPage(NavPage::Dashboard);
+        addPage(NavPage::Employees);
+        addPage(NavPage::Attendance);
+        addPage(NavPage::SalarySettings);
+        addPage(NavPage::MonthlySettlement);
+        addPage(NavPage::Complaints);
+        addPage(NavPage::Reports);
+    } else if (m_currentRole == UserRole::Clerk) {
+        addPage(NavPage::Dashboard);
+        addPage(NavPage::Employees);
+        addPage(NavPage::Attendance);
+        addPage(NavPage::MonthlySettlement);
+        addPage(NavPage::Reports);
+    } else {
+        addPage(NavPage::Employees);
+        addPage(NavPage::Attendance);
+        addPage(NavPage::MonthlySettlement);
+        addPage(NavPage::Complaints);
+    }
+}
+
+bool MainWindow::CreatePage(NavPage page) {
+    std::unique_ptr<PageBase> instance;
+    switch (page) {
+    case NavPage::Dashboard:
+        instance = std::make_unique<DashboardPage>();
+        break;
+    case NavPage::Employees:
+        instance = std::make_unique<EmployeesPage>();
+        break;
+    case NavPage::Attendance:
+        instance = std::make_unique<AttendancePage>();
+        break;
+    case NavPage::SalarySettings:
+        instance = std::make_unique<SettingsPage>();
+        break;
+    case NavPage::MonthlySettlement:
+        instance = std::make_unique<PayrollPage>();
+        break;
+    case NavPage::Complaints:
+        instance = std::make_unique<ComplaintsPage>();
+        break;
+    case NavPage::Reports:
+        instance = std::make_unique<ReportsPage>();
+        break;
+    default:
+        return false;
+    }
+    if (!instance->Create(m_hwnd, m_instance, m_db, m_currentRole, m_session.employeeId, m_dpi)) {
+        return false;
+    }
+    instance->SetVisible(false);
+    m_pages[static_cast<std::size_t>(page)] = std::move(instance);
     return true;
 }
 
 bool MainWindow::CreatePages() {
-    m_pages.push_back(std::make_unique<DashboardPage>());
-    m_pages.push_back(std::make_unique<EmployeesPage>());
-    m_pages.push_back(std::make_unique<AttendancePage>());
-    m_pages.push_back(std::make_unique<SettingsPage>());
-    m_pages.push_back(std::make_unique<PayrollPage>());
-    m_pages.push_back(std::make_unique<ComplaintsPage>());
-    m_pages.push_back(std::make_unique<ReportsPage>());
-    if (m_pages.size() != static_cast<std::size_t>(NavPage::Count)) {
-        return false;
-    }
-
-    for (std::unique_ptr<PageBase>& page : m_pages) {
-        if (!page->Create(m_hwnd, m_instance, m_db, m_currentRole, m_dpi)) {
+    m_pages.clear();
+    m_pages.resize(static_cast<std::size_t>(NavPage::Count));
+    for (const int pageIndex : m_navPages) {
+        if (!CreatePage(static_cast<NavPage>(pageIndex))) {
             return false;
         }
-        page->SetVisible(false);
     }
-    return true;
+    return !m_navPages.empty();
 }
 
 void MainWindow::OnDpiChanged(UINT newDpi, const RECT* suggested) {
@@ -457,19 +532,23 @@ void MainWindow::ApplyFonts() {
     win32::SetControlFont(m_status, m_uiFont);
 }
 
-void MainWindow::SelectPage(int index) {
-    if (index < 0 || index >= static_cast<int>(m_pages.size())) {
+void MainWindow::SelectPage(int navIndex) {
+    if (navIndex < 0 || navIndex >= static_cast<int>(m_navPages.size())) {
+        return;
+    }
+    const int pageIndex = m_navPages[static_cast<std::size_t>(navIndex)];
+    if (pageIndex < 0 || pageIndex >= static_cast<int>(m_pages.size()) || !m_pages[static_cast<std::size_t>(pageIndex)]) {
         return;
     }
     if (m_currentPageIndex >= 0 && m_currentPageIndex < static_cast<int>(m_pages.size()) &&
-        m_currentPageIndex != index) {
+        m_currentPageIndex != pageIndex && m_pages[static_cast<std::size_t>(m_currentPageIndex)]) {
         m_pages[static_cast<std::size_t>(m_currentPageIndex)]->SetVisible(false);
     }
-    m_currentPageIndex = index;
-    if (SendMessageW(m_nav, LB_GETCURSEL, 0, 0) != static_cast<LRESULT>(index)) {
-        SendMessageW(m_nav, LB_SETCURSEL, static_cast<WPARAM>(index), 0);
+    m_currentPageIndex = pageIndex;
+    if (SendMessageW(m_nav, LB_GETCURSEL, 0, 0) != static_cast<LRESULT>(navIndex)) {
+        SendMessageW(m_nav, LB_SETCURSEL, static_cast<WPARAM>(navIndex), 0);
     }
-    PageBase& page = *m_pages[static_cast<std::size_t>(index)];
+    PageBase& page = *m_pages[static_cast<std::size_t>(pageIndex)];
     page.SetVisible(true);
     page.RefreshPage();
     UpdateStatusBar();
@@ -485,7 +564,7 @@ void MainWindow::UpdateStatusBar() {
     text += RoleDisplayName(m_currentRole);
     text += L"）  |  当前页面：";
     if (m_currentPageIndex >= 0 && m_currentPageIndex < static_cast<int>(std::size(kPageTitles))) {
-        text += kPageTitles[m_currentPageIndex];
+        text += PageTitleFor(static_cast<NavPage>(m_currentPageIndex));
     }
     SendMessageW(m_status, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(text.c_str()));
 }

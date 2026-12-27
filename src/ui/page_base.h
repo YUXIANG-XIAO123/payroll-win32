@@ -18,7 +18,8 @@ public:
     PageBase& operator=(const PageBase&) = delete;
 
     // 注册并创建页面子窗口（初始隐藏）。失败返回 false。
-    bool Create(HWND parent, HINSTANCE instance, data::Database& db, UserRole role, UINT dpi);
+    bool Create(HWND parent, HINSTANCE instance, data::Database& db, UserRole role,
+                const std::string& employeeId, UINT dpi);
 
     HWND Handle() const noexcept { return m_hwnd; }
 
@@ -56,6 +57,8 @@ protected:
     data::Database& db() noexcept { return *m_db; }
     UserRole role() const noexcept { return m_role; }
     const char* roleCode() const noexcept { return RoleCode(m_role); }
+    // 当前登录员工账号绑定的工号（管理员/录入员为空串）。
+    const std::string& employeeId() const noexcept { return m_employeeId; }
     UINT dpi() const noexcept { return m_dpi; }
     HFONT font() const noexcept { return m_font; }
     int Dip(int value) const noexcept;
@@ -74,6 +77,7 @@ private:
     HINSTANCE m_instance = nullptr;
     data::Database* m_db = nullptr;
     UserRole m_role = UserRole::Admin;
+    std::string m_employeeId;
     UINT m_dpi = 96;
     HFONT m_font = nullptr;
     bool m_visible = false;

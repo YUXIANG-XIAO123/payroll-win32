@@ -1,7 +1,9 @@
 // PayrollWin32 · 投诉管理页面实现
 //
 // 顶部：状态筛选（全部 / 未解决 / 已解决）+「刷新」；中部：投诉列表；
-// 底部左侧「提交投诉」（所有角色），底部右侧「处理投诉」（仅管理员可操作）。
+// 底部「提交投诉」（所有角色可提交）/「处理投诉」（仅管理员，其他角色整块隐藏）。
+// 员工模式：隐藏处理投诉区与提交工号输入框（提交时用登录账号绑定的工号），
+//   列表仅显示本人（employee_id == employeeId()）的投诉，提交区占整行宽度。
 // 所有读写经 app::ComplaintService；列表行数据缓存在 m_complaints，不通过 lParam 存堆指针。
 #include "complaints_page.h"
 
@@ -288,7 +290,7 @@ bool ComplaintsPage::OnCreate() {
         ApplyFont(control);
     }
 
-    ApplyRoleState();
+    ApplyRoleVisibility();
     return true;
 }
 
@@ -340,50 +342,68 @@ void ComplaintsPage::OnLayout(const RECT& client) {
         ListView_SetColumnWidth(m_list, 2, contentColW);
     }
 
-    // 底部两个面板并排
+    // 底部区：管理员 = 提交(左) + 处理(右) 并排；员工/其他角色 = 仅提交区占整行
+    const bool isAdmin = (role() == UserRole::Admin);
+    const bool isEmployee = (role() == UserRole::Employee);
     const int panelTop = listTop + listH + Dip(kListToPanelGapDip);
-    const int gap = Dip(kPanelGapDip);
-    int panelW = (contentW - gap) / 2;
-    if (panelW < 0) {
-        panelW = 0;
-    }
-    const int leftX = margin;
-    const int rightX = margin + panelW + gap;
     const int captionH = Dip(kPanelCaptionHeightDip);
     const int rowA = panelTop + Dip(kRowAGapDip);
     const int editH = Dip(kEditHeightDip);
 
-    // ---- 左：提交投诉 ----
-    place(m_submitCaption, leftX, panelTop, panelW, captionH);
-    place(m_submitEmpLabel, leftX, rowA, Dip(kEmpLabelWidthDip), editH);
-    place(m_submitEmpEdit, leftX + Dip(kEmpLabelWidthDip), rowA, Dip(kSubmitEmpEditWidthDip), editH);
-    place(m_submitDateLabel, leftX + Dip(kSubmitDateLabelLeftDip), rowA,
-          Dip(kSubmitDateLabelWidthDip), editH);
-    place(m_submitDateEdit, leftX + Dip(kSubmitDateEditLeftDip), rowA,
-          Dip(kSubmitDateEditWidthDip), editH);
-    place(m_submitContentLabel, leftX, panelTop + Dip(kContentLabelTopDip),
-          Dip(kContentLabelWidthDip), Dip(20));
-    place(m_submitContentEdit, leftX + Dip(kContentLabelWidthDip), panelTop + Dip(kContentEditTopDip),
-          panelW - Dip(kContentLabelWidthDip), Dip(kContentEditHeightDip));
-    place(m_submitButton, leftX + Dip(kContentLabelWidthDip), panelTop + Dip(kButtonTopDip),
-          Dip(kSubmitButtonWidthDip), Dip(kButtonHeightDip));
+    int submitPanelW = contentW;
+    if (isAdmin) {
+        const int gap = Dip(kPanelGapDip);
+        int halfW = (contentW - gap) / 2;
+        if (halfW < 0) {
+            halfW = 0;
+        }
+        const int rightX = margin + halfW + gap;
+        submitPanelW = halfW;
 
-    // ---- 右：处理投诉 ----
-    place(m_resolveCaption, rightX, panelTop, panelW, captionH);
-    place(m_resolveMsgLabel, rightX, panelTop + Dip(kRowAGapDip), Dip(kResolveLabelWidthDip),
-          Dip(20));
-    place(m_resolveMsgEdit, rightX + Dip(kResolveLabelWidthDip), panelTop + Dip(kRowAGapDip),
-          panelW - Dip(kResolveLabelWidthDip), Dip(kContentEditHeightDip));
-    const int resolveDateRow = panelTop + Dip(kResolveDateRowDip);
-    place(m_resolveDateLabel, rightX, resolveDateRow, Dip(kResolveLabelWidthDip), editH);
-    place(m_resolveDateEdit, rightX + Dip(kResolveLabelWidthDip), resolveDateRow,
-          Dip(kResolveDateEditWidthDip), editH);
-    place(m_resolveButton, rightX + Dip(kResolveLabelWidthDip), panelTop + Dip(kButtonTopDip),
-          Dip(kResolveButtonWidthDip), Dip(kButtonHeightDip));
+        // ---- 右：处理投诉（仅管理员显示） ----
+        place(m_resolveCaption, rightX, panelTop, halfW, captionH);
+        place(m_resolveMsgLabel, rightX, panelTop + Dip(kRowAGapDip), Dip(kResolveLabelWidthDip),
+              Dip(20));
+        place(m_resolveMsgEdit, rightX + Dip(kResolveLabelWidthDip), panelTop + Dip(kRowAGapDip),
+              halfW - Dip(kResolveLabelWidthDip), Dip(kContentEditHeightDip));
+        const int resolveDateRow = panelTop + Dip(kResolveDateRowDip);
+        place(m_resolveDateLabel, rightX, resolveDateRow, Dip(kResolveLabelWidthDip), editH);
+        place(m_resolveDateEdit, rightX + Dip(kResolveLabelWidthDip), resolveDateRow,
+              Dip(kResolveDateEditWidthDip), editH);
+        place(m_resolveButton, rightX + Dip(kResolveLabelWidthDip), panelTop + Dip(kButtonTopDip),
+              Dip(kResolveButtonWidthDip), Dip(kButtonHeightDip));
+    }
+
+    // ---- 提交投诉区 ----
+    place(m_submitCaption, margin, panelTop, submitPanelW, captionH);
+    if (isEmployee) {
+        // 员工模式无工号输入：日期行从提交区左缘开始
+        place(m_submitDateLabel, margin, rowA, Dip(76), editH);
+        place(m_submitDateEdit, margin + Dip(80), rowA, Dip(kSubmitDateEditWidthDip), editH);
+    } else {
+        // 管理员（左栏内）与其他非管理员角色（如录入员，正常不会打开本页）：保留工号输入
+        place(m_submitEmpLabel, margin, rowA, Dip(kEmpLabelWidthDip), editH);
+        place(m_submitEmpEdit, margin + Dip(kEmpLabelWidthDip), rowA,
+              Dip(kSubmitEmpEditWidthDip), editH);
+        place(m_submitDateLabel, margin + Dip(kSubmitDateLabelLeftDip), rowA,
+              Dip(kSubmitDateLabelWidthDip), editH);
+        place(m_submitDateEdit, margin + Dip(kSubmitDateEditLeftDip), rowA,
+              Dip(kSubmitDateEditWidthDip), editH);
+    }
+    place(m_submitContentLabel, margin, panelTop + Dip(kContentLabelTopDip),
+          Dip(kContentLabelWidthDip), Dip(20));
+    int contentEditW = submitPanelW - Dip(kContentLabelWidthDip);
+    if (contentEditW < 0) {
+        contentEditW = 0;
+    }
+    place(m_submitContentEdit, margin + Dip(kContentLabelWidthDip),
+          panelTop + Dip(kContentEditTopDip), contentEditW, Dip(kContentEditHeightDip));
+    place(m_submitButton, margin + Dip(kContentLabelWidthDip), panelTop + Dip(kButtonTopDip),
+          Dip(kSubmitButtonWidthDip), Dip(kButtonHeightDip));
 }
 
 void ComplaintsPage::OnRefresh() {
-    ApplyRoleState();
+    ApplyRoleVisibility();
     const std::wstring today = TodayDate();
     if (GetWindowTextLengthW(m_submitDateEdit) == 0) {
         SetWindowTextW(m_submitDateEdit, today.c_str());
@@ -395,20 +415,63 @@ void ComplaintsPage::OnRefresh() {
 }
 
 void ComplaintsPage::OnRoleChanged() {
-    ApplyRoleState();
+    if (ApplyRoleVisibility()) {
+        RefreshList();
+    }
 }
 
-void ComplaintsPage::ApplyRoleState() {
-    const bool canResolve = (role() == UserRole::Admin);
-    const BOOL enabled = canResolve ? TRUE : FALSE;
-    EnableWindow(m_resolveMsgEdit, enabled);
-    EnableWindow(m_resolveDateEdit, enabled);
-    EnableWindow(m_resolveButton, enabled);
-    if (m_resolveCaption != nullptr) {
-        SetWindowTextW(m_resolveCaption, canResolve
-                                             ? L"处理投诉（仅管理员）"
-                                             : L"处理投诉（仅管理员可操作，当前角色只读）");
+bool ComplaintsPage::ApplyRoleVisibility() {
+    if (m_resolveButton == nullptr || m_submitEmpEdit == nullptr || m_submitEmpLabel == nullptr) {
+        return false;
     }
+    const bool isAdmin = (role() == UserRole::Admin);
+    const bool isEmployee = (role() == UserRole::Employee);
+
+    bool changed = false;
+    if (!m_visibilityApplied || m_lastAdmin != isAdmin || m_lastEmployee != isEmployee) {
+        changed = true;
+        m_visibilityApplied = true;
+        m_lastAdmin = isAdmin;
+        m_lastEmployee = isEmployee;
+
+        // 处理投诉区：仅管理员显示；其他角色整块隐藏（不置灰）
+        const int resolveShow = isAdmin ? SW_SHOW : SW_HIDE;
+        HWND resolveControls[] = {m_resolveCaption, m_resolveMsgLabel, m_resolveMsgEdit,
+                                  m_resolveDateLabel, m_resolveDateEdit, m_resolveButton};
+        for (HWND control : resolveControls) {
+            if (control != nullptr) {
+                ShowWindow(control, resolveShow);
+            }
+        }
+        EnableWindow(m_resolveMsgEdit, TRUE);
+        EnableWindow(m_resolveDateEdit, TRUE);
+        EnableWindow(m_resolveButton, TRUE);
+
+        // 员工模式：隐藏工号标签与输入框（提交时使用账号绑定工号）
+        const int empShow = isEmployee ? SW_HIDE : SW_SHOW;
+        ShowWindow(m_submitEmpLabel, empShow);
+        ShowWindow(m_submitEmpEdit, empShow);
+
+        if (isEmployee) {
+            SetWindowTextW(m_title, L"我的投诉");
+            SetWindowTextW(m_submitCaption, L"提交投诉（以本人账号工号提交）");
+        } else {
+            SetWindowTextW(m_title, L"投诉管理");
+            SetWindowTextW(m_submitCaption, L"提交投诉（所有角色均可提交）");
+        }
+
+        // 可见性变化后按当前客户区重新布局
+        HWND hwnd = Handle();
+        RECT client{};
+        if (hwnd != nullptr && GetClientRect(hwnd, &client) != FALSE) {
+            const int width = client.right - client.left;
+            const int height = client.bottom - client.top;
+            if (width > 0 && height > 0) {
+                OnLayout(client);
+            }
+        }
+    }
+    return changed;
 }
 
 int ComplaintsPage::CurrentFilter() const {
@@ -431,7 +494,20 @@ void ComplaintsPage::RefreshList() {
         ShowError("读取投诉列表失败：" + error);
         return;
     }
-    m_complaints = std::move(items);
+    if (role() == UserRole::Employee) {
+        // 员工模式：列表只保留本人（employeeId()）的投诉
+        const std::string ownEmployeeId = employeeId();
+        std::vector<core::Complaint> own;
+        own.reserve(items.size());
+        for (core::Complaint& item : items) {
+            if (!ownEmployeeId.empty() && item.employee_id == ownEmployeeId) {
+                own.push_back(std::move(item));
+            }
+        }
+        m_complaints = std::move(own);
+    } else {
+        m_complaints = std::move(items);
+    }
     FillList();
 }
 
@@ -439,9 +515,15 @@ void ComplaintsPage::FillList() {
     if (m_list == nullptr) {
         return;
     }
+    const bool employeeMode = (role() == UserRole::Employee);
+    const std::string ownEmployeeId = employeeId();
     SendMessageW(m_list, WM_SETREDRAW, FALSE, 0);
     ClearListView(m_list);
     for (const core::Complaint& item : m_complaints) {
+        // 员工模式防御性过滤：绝不显示他人投诉
+        if (employeeMode && (ownEmployeeId.empty() || item.employee_id != ownEmployeeId)) {
+            continue;
+        }
         std::vector<std::wstring> columns;
         columns.reserve(static_cast<std::size_t>(kColumnCount));
         columns.push_back(std::to_wstring(item.id));
@@ -468,12 +550,19 @@ void ComplaintsPage::FillList() {
 }
 
 void ComplaintsPage::OnSubmit() {
-    const std::string employeeId = TrimAscii(GetControlTextUtf8(m_submitEmpEdit));
+    const bool employeeMode = (role() == UserRole::Employee);
+    // 员工模式：工号固定为登录账号绑定的工号（输入框已隐藏）；其他角色读取界面输入
+    const std::string employeeIdValue =
+        employeeMode ? employeeId() : TrimAscii(GetControlTextUtf8(m_submitEmpEdit));
     const std::string content = NormalizeNewlines(GetControlTextUtf8(m_submitContentEdit));
     const std::string createdDate = TrimAscii(GetControlTextUtf8(m_submitDateEdit));
 
-    if (employeeId.empty()) {
-        ShowError("请输入工号");
+    if (employeeIdValue.empty()) {
+        if (employeeMode) {
+            ShowError("当前账号未绑定员工工号，请联系管理员");
+        } else {
+            ShowError("请输入工号");
+        }
         return;
     }
     if (TrimAscii(content).empty()) {
@@ -482,13 +571,13 @@ void ComplaintsPage::OnSubmit() {
     }
 
     app::ComplaintService service(db());
-    const app::ServiceResult result = service.submit(roleCode(), employeeId, content, createdDate);
+    const app::ServiceResult result = service.submit(roleCode(), employeeIdValue, content, createdDate);
     if (!result.ok) {
         ShowError(result.message);
         return;
     }
 
-    // 成功：清空内容，保留工号与日期（便于连续录入）并刷新列表
+    // 成功：清空内容，保留工号（管理员/录入员界面输入；员工用账号绑定工号）与日期，并刷新列表
     SetControlTextUtf8(m_submitContentEdit, "");
     RefreshList();
 }

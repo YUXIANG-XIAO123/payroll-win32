@@ -3,10 +3,13 @@
 // 交互约定：
 //   - 左侧列表只读展示（工号/姓名/性别/职位级别/身份证号/状态），选中行即把该员工载入右侧表单（编辑态）；
 //   - 「新增」「清空」回到新增态（工号可填）；编辑态工号只读；
-//   - 「保存」：新增态调用 EmployeeService::create，编辑态调用 EmployeeService::update（保留原 active/created_at）；
-//   - 「停用/启用」：仅管理员；在职员工调用 EmployeeService::deactivate（有历史置离职保留历史，无历史直接删除），
-//     离职员工调用 EmployeeService::setActive(true) 恢复；
-//   - 角色权限：管理员全部可用；录入员可查询/新增/保存/清空（停用禁用）；员工只读（仅可查询与查看）。
+//   - 「保存」：新增态调用 EmployeeService::createWithAccount（同时创建员工登录账号：用户名=工号，角色=员工，
+//     密码必填 6-64 位且不含空白字符）；编辑态调用 EmployeeService::update（保留原 active/created_at），
+//     编辑时密码留空表示不改密码，填写则在校验通过后调用 EmployeeService::resetPassword 重置登录密码；
+//   - 「停用/启用」：仅管理员且选中编辑态员工时显示；在职员工调用 EmployeeService::deactivate
+//     （有历史置离职保留历史，无历史直接删除），离职员工调用 EmployeeService::setActive(true) 恢复；
+//   - 严格角色可见性（只显示角色能操作的控件，不用置灰）：管理员全部显示可用；录入员隐藏「停用/启用」，
+//     其余查询/新增/保存/清空正常可用；员工只显示「我的信息」只读详情（按登录账号绑定工号查询）。
 #include "pages/employees_page.h"
 
 #include "app/services.h"
@@ -16,6 +19,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,7 +29,7 @@ namespace {
 
 constexpr wchar_t kClassName[] = L"PayrollEmployeesPage";
 
-// 控件 ID（1200–1227）
+// 控件 ID（1200–1230）
 constexpr int kIdTitle = 1200;        // 页面标题 STATIC
 constexpr int kIdDesc = 1201;         // 页面说明 STATIC
 constexpr int kIdSearchLabel = 1202;  // 「搜索：」STATIC
@@ -54,6 +58,9 @@ constexpr int kIdLevelFieldCombo = 1224; // 职位级别 COMBOBOX（1级…10级
 constexpr int kIdStatusTitle = 1225;  // 「状态：」STATIC
 constexpr int kIdStatusValue = 1226;  // 状态值 STATIC（新增员工/在职/离职）
 constexpr int kIdHint = 1227;         // 表单区说明 STATIC
+constexpr int kIdPasswordLabel = 1228; // 「登录密码：」STATIC
+constexpr int kIdPasswordEdit = 1229;  // 登录密码 EDIT（ES_PASSWORD）
+constexpr int kIdReadonlyInfo = 1230;  // 员工角色只读详情 STATIC（我的信息）
 
 // 布局尺寸（DIP）
 constexpr int kMarginDip = 14;
@@ -180,13 +187,19 @@ bool EmployeesPage::OnCreate() {
     m_comboLevelField = MakeCombo(parent, kIdLevelFieldCombo);
     m_lblStatusTitle = MakeStatic(parent, kIdStatusTitle, L"状态：");
     m_lblStatus = MakeStatic(parent, kIdStatusValue, L"新增员工");
+    m_lblPassword = MakeStatic(parent, kIdPasswordLabel, L"登录密码：");
+    m_editPassword = CreateChild(parent, L"EDIT", L"",
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
+                                 WS_EX_CLIENTEDGE, kIdPasswordEdit);
     m_lblHint = CreateChild(parent, L"STATIC",
                             L"说明：\n"
-                            L"· 选中列表行可查看或编辑员工信息。\n"
-                            L"· 工号为主键，编辑时不可修改。\n"
-                            L"· 停用：有考勤/薪酬/投诉历史时置为离职并保留历史，否则直接删除。\n"
-                            L"· 录入员可新增/编辑；停用/启用仅管理员可操作。",
+                            L"· 选中列表行可查看或编辑员工信息；工号编辑时不可修改。\n"
+                            L"· 新增须填登录密码（6-64 位，不含空白）；账号：用户名=工号，角色=员工。\n"
+                            L"· 编辑时密码留空即不修改；填写则重置该员工登录密码。\n"
+                            L"· 停用：有历史则置离职并保留历史，否则直接删除；仅管理员可停用/启用。",
                             WS_CHILD | WS_VISIBLE | SS_LEFT, 0, kIdHint);
+    // 员工角色只读详情（初始隐藏，员工角色时显示并占据页面客户区）
+    m_readonlyInfo = CreateChild(parent, L"STATIC", L"", WS_CHILD | SS_LEFT, 0, kIdReadonlyInfo);
 
     if (m_title == nullptr || m_desc == nullptr || m_lblSearch == nullptr || m_editSearch == nullptr ||
         m_lblFilter == nullptr || m_comboFilter == nullptr || m_lblLevel == nullptr ||
@@ -196,7 +209,8 @@ bool EmployeesPage::OnCreate() {
         m_editIdCard == nullptr || m_lblName == nullptr || m_editName == nullptr ||
         m_lblGender == nullptr || m_comboGender == nullptr || m_lblLevelField == nullptr ||
         m_comboLevelField == nullptr || m_lblStatusTitle == nullptr || m_lblStatus == nullptr ||
-        m_lblHint == nullptr) {
+        m_lblPassword == nullptr || m_editPassword == nullptr || m_lblHint == nullptr ||
+        m_readonlyInfo == nullptr) {
         return false;
     }
 
@@ -204,7 +218,8 @@ bool EmployeesPage::OnCreate() {
         m_title, m_desc, m_lblSearch, m_editSearch, m_lblFilter, m_comboFilter, m_lblLevel,
         m_comboLevel, m_btnQuery, m_btnNew, m_btnSave, m_btnToggle, m_btnClear, m_list, m_group,
         m_lblId, m_editId, m_lblIdCard, m_editIdCard, m_lblName, m_editName, m_lblGender,
-        m_comboGender, m_lblLevelField, m_comboLevelField, m_lblStatusTitle, m_lblStatus, m_lblHint,
+        m_comboGender, m_lblLevelField, m_comboLevelField, m_lblStatusTitle, m_lblStatus,
+        m_lblPassword, m_editPassword, m_lblHint, m_readonlyInfo,
     };
     for (HWND control : controls) {
         ApplyFont(control);
@@ -243,6 +258,10 @@ bool EmployeesPage::OnCreate() {
     AddListViewColumn(m_list, 5, L"状态", 56, dpi());
 
     ResetToNew(false);
+    ApplyRoleVisibility();
+    if (role() == UserRole::Employee) {
+        RefreshReadonlyInfo();
+    }
     return true;
 }
 
@@ -254,6 +273,23 @@ void EmployeesPage::OnLayout(const RECT& client) {
     }
 
     const int margin = Dip(kMarginDip);
+
+    // 员工角色：只布局「我的信息」只读详情，其余控件均隐藏
+    if (role() == UserRole::Employee) {
+        if (m_readonlyInfo != nullptr) {
+            int infoW = width - 2 * margin;
+            if (infoW < 0) {
+                infoW = 0;
+            }
+            int infoH = height - 2 * margin;
+            if (infoH < 0) {
+                infoH = 0;
+            }
+            MoveWindow(m_readonlyInfo, margin, margin, infoW, infoH, TRUE);
+        }
+        return;
+    }
+
     int contentW = width - 2 * margin;
     if (contentW < 0) {
         contentW = 0;
@@ -291,15 +327,19 @@ void EmployeesPage::OnLayout(const RECT& client) {
     x += Dip(96) + gapM;
     MoveWindow(m_btnQuery, x, rowTop1, Dip(64), rowH, TRUE);
 
-    // 第二行工具条：新增 / 保存 / 停用启用 / 清空
+    // 第二行工具条：新增 / 保存 / （停用启用：仅管理员且可用时占位） / 清空
     x = margin;
     const int gapB = Dip(8);
     MoveWindow(m_btnNew, x, rowTop2, Dip(64), rowH, TRUE);
     x += Dip(64) + gapB;
     MoveWindow(m_btnSave, x, rowTop2, Dip(64), rowH, TRUE);
     x += Dip(64) + gapB;
-    MoveWindow(m_btnToggle, x, rowTop2, Dip(88), rowH, TRUE);
-    x += Dip(88) + gapB;
+    const bool toggleShown = m_btnToggle != nullptr &&
+                             (GetWindowLongPtrW(m_btnToggle, GWL_STYLE) & WS_VISIBLE) != 0;
+    if (toggleShown) {
+        MoveWindow(m_btnToggle, x, rowTop2, Dip(88), rowH, TRUE);
+        x += Dip(88) + gapB;
+    }
     MoveWindow(m_btnClear, x, rowTop2, Dip(64), rowH, TRUE);
 
     // 右侧表单（宽 280 DIP，固定贴右）
@@ -348,9 +388,13 @@ void EmployeesPage::OnLayout(const RECT& client) {
     const int rowStep = Dip(kFormRowStepDip);
     int y = formTop + Dip(kFormHeaderDip);
 
-    HWND labels[] = {m_lblId, m_lblIdCard, m_lblName, m_lblGender, m_lblLevelField, m_lblStatusTitle};
-    HWND fields[] = {m_editId, m_editIdCard, m_editName, m_comboGender, m_comboLevelField, m_lblStatus};
-    for (int i = 0; i < static_cast<int>(sizeof(labels) / sizeof(labels[0])); ++i) {
+    // 表单行：工号 / 身份证号 / 姓名 / 性别 / 职位级别 / 状态 / 登录密码（共 7 行）
+    HWND labels[] = {m_lblId,      m_lblIdCard,  m_lblName,          m_lblGender,
+                     m_lblLevelField, m_lblStatusTitle, m_lblPassword};
+    HWND fields[] = {m_editId,     m_editIdCard, m_editName,         m_comboGender,
+                     m_comboLevelField, m_lblStatus, m_editPassword};
+    const int rowCount = static_cast<int>(sizeof(labels) / sizeof(labels[0]));
+    for (int i = 0; i < rowCount; ++i) {
         MoveWindow(labels[i], labelX, y, labelW, fieldH, TRUE);
         int dropH = fieldH;
         if (fields[i] == m_comboGender) {
@@ -376,12 +420,16 @@ void EmployeesPage::OnLayout(const RECT& client) {
 }
 
 void EmployeesPage::OnRefresh() {
-    ApplyRoleState();
+    ApplyRoleVisibility();
+    if (role() == UserRole::Employee) {
+        // 员工角色：只刷新只读详情（ApplyRoleVisibility 内已刷新），不触碰隐藏控件与列表
+        return;
+    }
     ReloadList(true);
 }
 
 void EmployeesPage::OnRoleChanged() {
-    ApplyRoleState();
+    ApplyRoleVisibility();
 }
 
 bool EmployeesPage::IsEditableRole() const {
@@ -392,45 +440,105 @@ bool EmployeesPage::IsAdminRole() const {
     return role() == UserRole::Admin;
 }
 
-void EmployeesPage::ApplyRoleState() {
-    if (m_btnNew == nullptr) {
+void EmployeesPage::RelayoutPage() {
+    HWND page = Handle();
+    if (page == nullptr) {
         return;
     }
-    const bool editable = IsEditableRole();
+    RECT rc{};
+    if (GetClientRect(page, &rc)) {
+        OnLayout(rc);
+    }
+}
 
-    EnableWindow(m_btnNew, editable ? TRUE : FALSE);
-    EnableWindow(m_btnSave, editable ? TRUE : FALSE);
-    EnableWindow(m_btnClear, editable ? TRUE : FALSE);
-    EnableWindow(m_btnQuery, TRUE);
-    EnableWindow(m_editSearch, TRUE);
-    EnableWindow(m_comboFilter, TRUE);
-    EnableWindow(m_comboLevel, TRUE);
+void EmployeesPage::RefreshReadonlyInfo() {
+    if (m_readonlyInfo == nullptr) {
+        return;
+    }
+    if (employeeId().empty()) {
+        SetControlTextUtf8(m_readonlyInfo, "未找到当前账号绑定的员工信息。");
+        return;
+    }
+    std::string error;
+    app::EmployeeService service(db());
+    const std::optional<core::Employee> employee = service.findById(employeeId(), error);
+    if (!error.empty()) {
+        SetControlTextUtf8(m_readonlyInfo, "读取员工信息失败：" + error);
+        return;
+    }
+    if (!employee.has_value()) {
+        SetControlTextUtf8(m_readonlyInfo, "未找到当前账号绑定的员工信息。");
+        return;
+    }
+    const core::Employee& item = *employee;
+    std::string text = "我的信息\n\n";
+    text += "工号：" + item.id + "\n";
+    text += "姓名：" + item.name + "\n";
+    text += std::string("性别：") + core::genderToText(item.gender) + "\n";
+    text += "职位级别：" + std::to_string(item.position_level) + " 级\n";
+    text += "身份证号：" + item.id_card + "\n";
+    text += std::string("在职状态：") + (item.active ? "在职" : "离职");
+    SetControlTextUtf8(m_readonlyInfo, text);
+}
 
-    // 表单输入：员工角色只读（禁用）；编辑态工号只读
-    const BOOL formEnabled = editable ? TRUE : FALSE;
-    EnableWindow(m_editId, (editable && m_mode == Mode::New) ? TRUE : FALSE);
+void EmployeesPage::ApplyRoleVisibility() {
+    if (m_btnNew == nullptr || m_readonlyInfo == nullptr) {
+        return;
+    }
+
+    HWND sharedControls[] = {
+        m_lblSearch, m_editSearch, m_lblFilter, m_comboFilter, m_lblLevel, m_comboLevel,
+        m_btnQuery, m_btnNew, m_btnSave, m_btnClear, m_list, m_group,
+        m_lblId, m_editId, m_lblIdCard, m_editIdCard, m_lblName, m_editName, m_lblGender,
+        m_comboGender, m_lblLevelField, m_comboLevelField, m_lblStatusTitle, m_lblStatus,
+        m_lblPassword, m_editPassword, m_lblHint,
+    };
+
+    if (role() == UserRole::Employee) {
+        // 员工角色：仅显示只读详情，其余控件全部隐藏（不使用 EnableWindow，避免出现灰控件）
+        ShowWindow(m_title, SW_HIDE);
+        ShowWindow(m_desc, SW_HIDE);
+        for (HWND control : sharedControls) {
+            if (control != nullptr) {
+                ShowWindow(control, SW_HIDE);
+            }
+        }
+        ShowWindow(m_btnToggle, SW_HIDE);
+        ShowWindow(m_readonlyInfo, SW_SHOW);
+        RefreshReadonlyInfo();
+        RelayoutPage();
+        return;
+    }
+
+    // 管理员 / 录入员：隐藏只读详情，恢复显示档案维护控件
+    ShowWindow(m_readonlyInfo, SW_HIDE);
+    ShowWindow(m_title, SW_SHOW);
+    ShowWindow(m_desc, SW_SHOW);
+    for (HWND control : sharedControls) {
+        if (control != nullptr) {
+            ShowWindow(control, SW_SHOW);
+        }
+    }
+    // 编辑态工号只读（编辑语义，与角色无关）
     SendMessageW(m_editId, EM_SETREADONLY, (m_mode == Mode::Edit) ? TRUE : FALSE, 0);
-    EnableWindow(m_editIdCard, formEnabled);
-    EnableWindow(m_editName, formEnabled);
-    EnableWindow(m_comboGender, formEnabled);
-    EnableWindow(m_comboLevelField, formEnabled);
-
-    // 「停用/启用」按钮文字与可用状态在 UpdateToggleButton 中按当前选择与角色更新
+    // 「停用/启用」仅管理员且编辑态选中员工时显示
     UpdateToggleButton();
+    RelayoutPage();
 }
 
 void EmployeesPage::UpdateToggleButton() {
     if (m_btnToggle == nullptr) {
         return;
     }
-    if (m_mode == Mode::Edit && m_selectedIndex >= 0 &&
-        m_selectedIndex < static_cast<int>(m_items.size())) {
+    const bool hasSelection = m_mode == Mode::Edit && m_selectedIndex >= 0 &&
+                              m_selectedIndex < static_cast<int>(m_items.size());
+    if (IsAdminRole() && hasSelection) {
         const core::Employee& employee = m_items[static_cast<std::size_t>(m_selectedIndex)];
         SetWindowTextW(m_btnToggle, employee.active ? L"停用" : L"启用");
-        EnableWindow(m_btnToggle, (IsAdminRole() && IsEditableRole()) ? TRUE : FALSE);
+        ShowWindow(m_btnToggle, SW_SHOW);
     } else {
         SetWindowTextW(m_btnToggle, L"停用/启用");
-        EnableWindow(m_btnToggle, FALSE);
+        ShowWindow(m_btnToggle, SW_HIDE);
     }
 }
 
@@ -452,8 +560,9 @@ void EmployeesPage::ResetToNew(bool focusId) {
     SendMessageW(m_comboGender, CB_SETCURSEL, 0, 0);
     SendMessageW(m_comboLevelField, CB_SETCURSEL, 0, 0);
     SetControlTextUtf8(m_lblStatus, "新增员工");
+    SetControlTextUtf8(m_editPassword, "");
 
-    ApplyRoleState();
+    ApplyRoleVisibility();
     if (focusId && IsEditableRole()) {
         SetFocus(m_editId);
     }
@@ -492,8 +601,10 @@ void EmployeesPage::LoadEmployeeIntoForm(int row) {
     }
     SendMessageW(m_comboLevelField, CB_SETCURSEL, static_cast<WPARAM>(levelIndex), 0);
     SetControlTextUtf8(m_lblStatus, employee.active ? "在职" : "离职");
+    // 编辑态密码框初始为空（留空表示不修改登录密码）
+    SetControlTextUtf8(m_editPassword, "");
 
-    ApplyRoleState();
+    ApplyRoleVisibility();
 }
 
 void EmployeesPage::ReloadList(bool resetForm) {
@@ -575,7 +686,8 @@ bool EmployeesPage::OnCommand(int id, int code) {
             }
             const bool dirty = !trimText(GetControlTextUtf8(m_editId)).empty() ||
                                !trimText(GetControlTextUtf8(m_editIdCard)).empty() ||
-                               !trimText(GetControlTextUtf8(m_editName)).empty();
+                               !trimText(GetControlTextUtf8(m_editName)).empty() ||
+                               !GetControlTextUtf8(m_editPassword).empty();
             if (m_mode == Mode::New && !dirty) {
                 ShowInfo("当前已是新增状态：请在右侧填写员工信息，然后点击「保存」。");
                 SetFocus(m_editId);
@@ -593,7 +705,8 @@ bool EmployeesPage::OnCommand(int id, int code) {
         if (code == BN_CLICKED) {
             const bool dirty = !trimText(GetControlTextUtf8(m_editId)).empty() ||
                                !trimText(GetControlTextUtf8(m_editIdCard)).empty() ||
-                               !trimText(GetControlTextUtf8(m_editName)).empty();
+                               !trimText(GetControlTextUtf8(m_editName)).empty() ||
+                               !GetControlTextUtf8(m_editPassword).empty();
             if (dirty && !Confirm("确定清空当前表单内容吗？")) {
                 return true;
             }
@@ -673,6 +786,26 @@ void EmployeesPage::OnSave() {
         return;
     }
 
+    // 登录密码：不做裁剪（空白字符本身不合法）；新增必填，编辑留空表示不改密码
+    const std::string password = GetControlTextUtf8(m_editPassword);
+    if (m_mode == Mode::New) {
+        if (password.empty()) {
+            ShowError("新增员工时必须设置登录密码（6-64 位，不含空白字符）");
+            SetFocus(m_editPassword);
+            return;
+        }
+        if (!app::isValidAccountPassword(password)) {
+            ShowError("登录密码长度需为 6-64 位且不能包含空白字符");
+            SetFocus(m_editPassword);
+            return;
+        }
+    } else if (!password.empty() && !app::isValidAccountPassword(password)) {
+        // 编辑态先校验密码合法性，避免出现“员工信息已保存但密码不合法”的半成功状态
+        ShowError("登录密码长度需为 6-64 位且不能包含空白字符");
+        SetFocus(m_editPassword);
+        return;
+    }
+
     core::Gender gender = core::Gender::Male;
     const int genderIndex = ComboSelection(m_comboGender);
     if (genderIndex == 1) {
@@ -702,25 +835,41 @@ void EmployeesPage::OnSave() {
         employee.gender = gender;
         employee.position_level = positionLevel;
         result = service.update(roleCode(), employee);
-    } else {
-        core::Employee employee;
-        employee.id = id;
-        employee.id_card = idCard;
-        employee.name = name;
-        employee.gender = gender;
-        employee.position_level = positionLevel;
-        employee.active = true;
-        employee.created_at.clear();
-        employee.updated_at.clear();
-        result = service.create(roleCode(), employee);
+        if (!result.ok) {
+            ShowError(result.message.empty() ? "保存员工信息失败" : result.message);
+            return;
+        }
+        if (!password.empty()) {
+            const app::ServiceResult resetResult =
+                service.resetPassword(roleCode(), employee.id, password);
+            if (!resetResult.ok) {
+                ShowError("员工信息已保存，但登录密码重置失败：" + resetResult.message);
+                ReloadList(true);
+                return;
+            }
+        }
+        // 保存成功给出明确反馈，再刷新列表并回到新增态（保留当前筛选条件，密码框清空）
+        ShowInfo(result.message.empty() ? "员工信息已更新" : result.message);
+        ReloadList(true);
+        return;
     }
 
+    // 新增态：同一事务创建员工档案与员工登录账号（用户名=工号，角色=员工，employee_id=工号）
+    core::Employee employee;
+    employee.id = id;
+    employee.id_card = idCard;
+    employee.name = name;
+    employee.gender = gender;
+    employee.position_level = positionLevel;
+    employee.active = true;
+    employee.created_at.clear();
+    employee.updated_at.clear();
+    result = service.createWithAccount(roleCode(), employee, password);
     if (!result.ok) {
         ShowError(result.message.empty() ? "保存员工信息失败" : result.message);
         return;
     }
-    // 保存成功给出明确反馈，再刷新列表并回到新增态（保留当前筛选条件）
-    ShowInfo(result.message.empty() ? "员工信息已保存" : result.message);
+    ShowInfo(result.message.empty() ? "员工信息及登录账号已创建" : result.message);
     ReloadList(true);
 }
 

@@ -8,7 +8,9 @@
 //     AttendanceService::save（同一员工同一天 upsert）；
 //   - 「删除」：仅编辑态已存在记录可用，确认后 AttendanceService::remove；
 //   - 「清空」：回到新增态（日期默认今天、状态默认正常）；
-//   - 角色权限：管理员/录入员可保存/删除/清空；员工只读（表单与按钮禁用，仅可查询查看）。
+//   - 角色权限：管理员/录入员可筛选任意员工、保存/删除/清空（表单完整显示）；
+//     员工模式隐藏工号筛选与整个录入/编辑表单（不置灰），只能按月份查询本人考勤并查看统计
+//     （过滤条件强制为登录账号绑定的工号 employeeId()，列表占满整页宽度）。
 #include "pages/attendance_page.h"
 
 #include "app/services.h"
@@ -255,6 +257,7 @@ bool AttendancePage::OnCreate() {
     AddListViewColumn(m_list, 6, L"备注", 150, dpi());
 
     ResetToNew(false);
+    ApplyRoleVisibility();
     return true;
 }
 
@@ -282,6 +285,9 @@ void AttendancePage::OnLayout(const RECT& client) {
     }
     MoveWindow(m_desc, margin + titleW, topY, descW, topH, TRUE);
 
+    // 员工模式隐藏了工号筛选与录入表单，列表独占整页宽度
+    const bool employeeMode = (role() == UserRole::Employee);
+
     // 筛选行：月份 / 工号 / 查询
     const int rowTop = Dip(kRowTop1Dip);
     const int rowH = Dip(kRowHeightDip);
@@ -292,134 +298,196 @@ void AttendancePage::OnLayout(const RECT& client) {
     x += Dip(44) + gapS;
     MoveWindow(m_editMonth, x, rowTop, Dip(96), rowH, TRUE);
     x += Dip(96) + gapM;
-    MoveWindow(m_lblEmployee, x, rowTop, Dip(44), rowH, TRUE);
-    x += Dip(44) + gapS;
-    MoveWindow(m_editEmployee, x, rowTop, Dip(120), rowH, TRUE);
-    x += Dip(120) + gapM + Dip(2);
+    if (!employeeMode) {
+        MoveWindow(m_lblEmployee, x, rowTop, Dip(44), rowH, TRUE);
+        x += Dip(44) + gapS;
+        MoveWindow(m_editEmployee, x, rowTop, Dip(120), rowH, TRUE);
+        x += Dip(120) + gapM + Dip(2);
+    }
     MoveWindow(m_btnQuery, x, rowTop, Dip(64), rowH, TRUE);
 
     // 统计行
     const int statsTop = Dip(kStatsTopDip);
     MoveWindow(m_lblStats, margin, statsTop, contentW, Dip(kStatsHeightDip), TRUE);
 
-    // 右侧表单（宽 280 DIP，固定贴右）
-    const int formW = Dip(kFormWidthDip);
-    int formLeft = width - margin - formW;
-    if (formLeft < margin) {
-        formLeft = margin;
-    }
-    const int formTop = rowTop;
-    int formBottom = height - margin;
-    const int formMinBottom = formTop + Dip(kFormMinHeightDip);
-    if (formBottom < formMinBottom) {
-        formBottom = formMinBottom;
-    }
-
-    // 左侧列表：占据剩余宽度
     const int listTop = Dip(kListTopDip);
-    int leftW = formLeft - margin - Dip(kFormGapDip);
-    if (leftW < 0) {
-        leftW = 0;
-    }
     int listH = height - margin - listTop;
     if (listH < 0) {
         listH = 0;
     }
-    MoveWindow(m_list, margin, listTop, leftW, listH, TRUE);
+
+    int listW = contentW;
+    if (!employeeMode) {
+        // 右侧表单（宽 280 DIP，固定贴右）
+        const int formW = Dip(kFormWidthDip);
+        int formLeft = width - margin - formW;
+        if (formLeft < margin) {
+            formLeft = margin;
+        }
+        const int formTop = rowTop;
+        int formBottom = height - margin;
+        const int formMinBottom = formTop + Dip(kFormMinHeightDip);
+        if (formBottom < formMinBottom) {
+            formBottom = formMinBottom;
+        }
+
+        // 左侧列表：占据表单以外的剩余宽度
+        listW = formLeft - margin - Dip(kFormGapDip);
+        if (listW < 0) {
+            listW = 0;
+        }
+
+        // 表单分组框与内部控件（考勤表单）
+        MoveWindow(m_group, formLeft, formTop, formW, formBottom - formTop, TRUE);
+
+        const int pad = Dip(kFormPadDip);
+        const int labelW = Dip(kFormLabelWidthDip);
+        const int labelX = formLeft + pad;
+        const int fieldX = labelX + labelW;
+        int fieldW = formW - 2 * pad - labelW;
+        if (fieldW < 0) {
+            fieldW = 0;
+        }
+        const int fieldH = Dip(kFormFieldHeightDip);
+        const int rowStep = Dip(kFormRowStepDip);
+        int y = formTop + Dip(kFormHeaderDip);
+
+        HWND labels[] = {m_lblFormEmp, m_lblFormDate, m_lblFormStatus,
+                         m_lblFormLate, m_lblFormEarly, m_lblFormNote};
+        HWND fields[] = {m_editFormEmp, m_editFormDate, m_comboStatus,
+                         m_editFormLate, m_editFormEarly, m_editFormNote};
+        for (int i = 0; i < static_cast<int>(sizeof(labels) / sizeof(labels[0])); ++i) {
+            MoveWindow(labels[i], labelX, y, labelW, fieldH, TRUE);
+            const int dropH = (fields[i] == m_comboStatus) ? Dip(kComboDropStatusDip) : fieldH;
+            MoveWindow(fields[i], fieldX, y, fieldW, dropH, TRUE);
+            y += rowStep;
+        }
+
+        // 表单按钮：保存 / 删除 / 清空
+        const int buttonY = y + Dip(kFormButtonTopGapDip);
+        const int buttonW = Dip(kFormButtonWidthDip);
+        const int buttonGap = Dip(kFormButtonGapDip);
+        MoveWindow(m_btnSave, labelX, buttonY, buttonW, fieldH, TRUE);
+        MoveWindow(m_btnDelete, labelX + buttonW + buttonGap, buttonY, buttonW, fieldH, TRUE);
+        MoveWindow(m_btnClear, labelX + 2 * (buttonW + buttonGap), buttonY, buttonW, fieldH, TRUE);
+
+        // 填写说明：位于按钮下方，占据剩余高度
+        const int hintTop = buttonY + fieldH + Dip(kFormHintGapDip);
+        int hintH = formBottom - Dip(kFormHintBottomDip) - hintTop;
+        if (hintH < 0) {
+            hintH = 0;
+        }
+        int hintW = formW - 2 * pad;
+        if (hintW < 0) {
+            hintW = 0;
+        }
+        MoveWindow(m_lblHint, labelX, hintTop, hintW, hintH, TRUE);
+    }
+
+    // 列表（员工模式占满整页宽度；管理员/录入员占据表单左侧剩余宽度）
+    MoveWindow(m_list, margin, listTop, listW, listH, TRUE);
     // 备注列自适应剩余宽度（前 6 列固定 430 DIP，至少保留 70 DIP）
-    int noteW = leftW - Dip(kListFixedColumnsDip) - Dip(4);
+    int noteW = listW - Dip(kListFixedColumnsDip) - Dip(4);
     if (noteW < Dip(kListNoteMinWidthDip)) {
         noteW = Dip(kListNoteMinWidthDip);
     }
     (void)ListView_SetColumnWidth(m_list, kListNoteColumn, noteW);
-
-    // 表单分组框与内部控件（考勤表单）
-    MoveWindow(m_group, formLeft, formTop, formW, formBottom - formTop, TRUE);
-
-    const int pad = Dip(kFormPadDip);
-    const int labelW = Dip(kFormLabelWidthDip);
-    const int labelX = formLeft + pad;
-    const int fieldX = labelX + labelW;
-    int fieldW = formW - 2 * pad - labelW;
-    if (fieldW < 0) {
-        fieldW = 0;
-    }
-    const int fieldH = Dip(kFormFieldHeightDip);
-    const int rowStep = Dip(kFormRowStepDip);
-    int y = formTop + Dip(kFormHeaderDip);
-
-    HWND labels[] = {m_lblFormEmp, m_lblFormDate, m_lblFormStatus,
-                     m_lblFormLate, m_lblFormEarly, m_lblFormNote};
-    HWND fields[] = {m_editFormEmp, m_editFormDate, m_comboStatus,
-                     m_editFormLate, m_editFormEarly, m_editFormNote};
-    for (int i = 0; i < static_cast<int>(sizeof(labels) / sizeof(labels[0])); ++i) {
-        MoveWindow(labels[i], labelX, y, labelW, fieldH, TRUE);
-        const int dropH = (fields[i] == m_comboStatus) ? Dip(kComboDropStatusDip) : fieldH;
-        MoveWindow(fields[i], fieldX, y, fieldW, dropH, TRUE);
-        y += rowStep;
-    }
-
-    // 表单按钮：保存 / 删除 / 清空
-    const int buttonY = y + Dip(kFormButtonTopGapDip);
-    const int buttonW = Dip(kFormButtonWidthDip);
-    const int buttonGap = Dip(kFormButtonGapDip);
-    MoveWindow(m_btnSave, labelX, buttonY, buttonW, fieldH, TRUE);
-    MoveWindow(m_btnDelete, labelX + buttonW + buttonGap, buttonY, buttonW, fieldH, TRUE);
-    MoveWindow(m_btnClear, labelX + 2 * (buttonW + buttonGap), buttonY, buttonW, fieldH, TRUE);
-
-    // 填写说明：位于按钮下方，占据剩余高度
-    const int hintTop = buttonY + fieldH + Dip(kFormHintGapDip);
-    int hintH = formBottom - Dip(kFormHintBottomDip) - hintTop;
-    if (hintH < 0) {
-        hintH = 0;
-    }
-    int hintW = formW - 2 * pad;
-    if (hintW < 0) {
-        hintW = 0;
-    }
-    MoveWindow(m_lblHint, labelX, hintTop, hintW, hintH, TRUE);
 }
 
 void AttendancePage::OnRefresh() {
-    ApplyRoleState();
+    ApplyRoleVisibility();
     ReloadList(true);
 }
 
 void AttendancePage::OnRoleChanged() {
-    ApplyRoleState();
+    if (ApplyRoleVisibility()) {
+        ReloadList(true);
+    }
 }
 
 bool AttendancePage::IsEditableRole() const {
     return role() == UserRole::Admin || role() == UserRole::Clerk;
 }
 
-void AttendancePage::ApplyRoleState() {
-    if (m_btnSave == nullptr) {
-        return;
+bool AttendancePage::ApplyRoleVisibility() {
+    if (m_btnSave == nullptr || m_editEmployee == nullptr || m_group == nullptr) {
+        return false;
     }
+    const bool employeeMode = (role() == UserRole::Employee);
     const bool editable = IsEditableRole();
 
-    // 筛选条始终可用（员工角色也可查询查看）
+    bool changed = false;
+    if (!m_visibilityApplied || m_lastEmployeeMode != employeeMode) {
+        changed = true;
+        m_visibilityApplied = true;
+        m_lastEmployeeMode = employeeMode;
+
+        // 员工模式：整块隐藏（而非禁用置灰）工号筛选与录入/编辑表单
+        const int showFlag = employeeMode ? SW_HIDE : SW_SHOW;
+        HWND employeeFilterControls[] = {m_lblEmployee, m_editEmployee};
+        for (HWND control : employeeFilterControls) {
+            if (control != nullptr) {
+                ShowWindow(control, showFlag);
+            }
+        }
+        HWND formControls[] = {m_group,         m_lblFormEmp,   m_editFormEmp,  m_lblFormDate,
+                               m_editFormDate,  m_lblFormStatus, m_comboStatus, m_lblFormLate,
+                               m_editFormLate,  m_lblFormEarly,  m_editFormEarly, m_lblFormNote,
+                               m_editFormNote,  m_btnSave,       m_btnDelete,   m_btnClear,
+                               m_lblHint};
+        for (HWND control : formControls) {
+            if (control != nullptr) {
+                ShowWindow(control, showFlag);
+            }
+        }
+
+        if (employeeMode) {
+            SetWindowTextW(m_title, L"我的考勤");
+            SetWindowTextW(m_desc, L"查看本人考勤记录与统计，可按月份筛选");
+        } else {
+            SetWindowTextW(m_title, L"考勤管理");
+            SetWindowTextW(m_desc, L"录入与查询员工考勤，可按月份/工号筛选并统计");
+        }
+
+        // 可见性变化后按当前客户区重新布局
+        HWND hwnd = Handle();
+        RECT client{};
+        if (hwnd != nullptr && GetClientRect(hwnd, &client) != FALSE) {
+            const int width = client.right - client.left;
+            const int height = client.bottom - client.top;
+            if (width > 0 && height > 0) {
+                OnLayout(client);
+            }
+        }
+    }
+
+    if (!editable) {
+        // 员工模式：只读页面，录入表单已隐藏，无按钮/输入框可操作
+        return changed;
+    }
+
+    // 管理员/录入员：筛选条始终可用
     EnableWindow(m_editMonth, TRUE);
     EnableWindow(m_editEmployee, TRUE);
     EnableWindow(m_btnQuery, TRUE);
 
-    // 表单控件：员工角色只读（禁用）
-    EnableWindow(m_editFormEmp, editable ? TRUE : FALSE);
-    EnableWindow(m_editFormDate, editable ? TRUE : FALSE);
-    EnableWindow(m_comboStatus, editable ? TRUE : FALSE);
-    EnableWindow(m_editFormLate, editable ? TRUE : FALSE);
-    EnableWindow(m_editFormEarly, editable ? TRUE : FALSE);
-    EnableWindow(m_editFormNote, editable ? TRUE : FALSE);
+    // 表单控件可用（员工模式不会走到这里）
+    EnableWindow(m_editFormEmp, TRUE);
+    EnableWindow(m_editFormDate, TRUE);
+    EnableWindow(m_comboStatus, TRUE);
+    EnableWindow(m_editFormLate, TRUE);
+    EnableWindow(m_editFormEarly, TRUE);
+    EnableWindow(m_editFormNote, TRUE);
     // 编辑态保留 employee_id / work_date：两个输入框只读（仍可选中复制）
     const BOOL editMode = (m_mode == Mode::Edit) ? TRUE : FALSE;
     SendMessageW(m_editFormEmp, EM_SETREADONLY, editMode, 0);
     SendMessageW(m_editFormDate, EM_SETREADONLY, editMode, 0);
 
-    EnableWindow(m_btnSave, editable ? TRUE : FALSE);
-    EnableWindow(m_btnClear, editable ? TRUE : FALSE);
-    const bool canDelete = editable && m_mode == Mode::Edit && m_editingRecord.id > 0;
+    EnableWindow(m_btnSave, TRUE);
+    EnableWindow(m_btnClear, TRUE);
+    const bool canDelete = m_mode == Mode::Edit && m_editingRecord.id > 0;
     EnableWindow(m_btnDelete, canDelete ? TRUE : FALSE);
+    return changed;
 }
 
 void AttendancePage::ResetToNew(bool focusEmployee) {
@@ -441,13 +509,17 @@ void AttendancePage::ResetToNew(bool focusEmployee) {
     SetControlTextUtf8(m_editFormEarly, "");
     SetControlTextUtf8(m_editFormNote, "");
 
-    ApplyRoleState();
+    ApplyRoleVisibility();
     if (focusEmployee && IsEditableRole()) {
         SetFocus(m_editFormEmp);
     }
 }
 
 void AttendancePage::LoadRecordIntoForm(int row) {
+    if (!IsEditableRole()) {
+        // 员工模式：录入/编辑表单已隐藏，无需把选中行载入表单
+        return;
+    }
     if (row < 0 || row >= static_cast<int>(m_records.size())) {
         return;
     }
@@ -467,7 +539,7 @@ void AttendancePage::LoadRecordIntoForm(int row) {
     SetControlTextUtf8(m_editFormEarly, record.early_end);
     SetControlTextUtf8(m_editFormNote, record.note);
 
-    ApplyRoleState();
+    ApplyRoleVisibility();
 }
 
 void AttendancePage::UpdateStatsText() {
@@ -526,16 +598,36 @@ void AttendancePage::ReloadList(bool resetForm) {
     if (m_list == nullptr) {
         return;
     }
+    const bool employeeMode = (role() == UserRole::Employee);
     const std::string period = trimText(GetControlTextUtf8(m_editMonth));
-    const std::string employeeId = trimText(GetControlTextUtf8(m_editEmployee));
+    const std::string ownEmployeeId = employeeId();
+    if (employeeMode && ownEmployeeId.empty()) {
+        // 账号未绑定工号：展示空数据与提示，不查询全员工数据
+        m_records.clear();
+        m_mode = Mode::New;
+        m_selectedIndex = -1;
+        m_editingRecord = core::AttendanceRecord{};
+        m_populating = true;
+        ClearListView(m_list);
+        SelectListViewRow(m_list, -1);
+        m_populating = false;
+        SetControlTextUtf8(m_lblStats, "当前账号未绑定员工工号，请联系管理员");
+        if (resetForm) {
+            ResetToNew(false);
+        }
+        return;
+    }
     if (!period.empty() && !app::isValidMonth(period)) {
         ShowError("月份格式不合法，应为 YYYY-MM（例如 2026-12）；留空表示查询全部月份");
         return;
     }
 
+    // 员工模式强制按本人工号过滤，忽略（已隐藏的）筛选输入
+    const std::string employeeFilterId =
+        employeeMode ? ownEmployeeId : trimText(GetControlTextUtf8(m_editEmployee));
     data::AttendanceFilter filter;
     filter.period = period;
-    filter.employeeId = employeeId;
+    filter.employeeId = employeeFilterId;
 
     std::string error;
     app::AttendanceService service(db());

@@ -1,4 +1,4 @@
-// PayrollWin32 · 员工档案页面（查询 / 新增 / 编辑 / 停用或恢复）
+// PayrollWin32 · 员工档案页面（查询 / 新增 / 编辑 / 停用或恢复 / 员工账号密码 / 我的信息只读）
 #pragma once
 
 #include "core/model.h"
@@ -27,7 +27,11 @@ private:
 
     bool IsEditableRole() const;
     bool IsAdminRole() const;
-    void ApplyRoleState();
+    // 按角色统一显示/隐藏控件（不使用 EnableWindow 区分角色），并在可见性变化后重新布局。
+    void ApplyRoleVisibility();
+    // 员工角色只读详情：按当前登录账号绑定的工号查询并显示「我的信息」。
+    void RefreshReadonlyInfo();
+    void RelayoutPage();
     void UpdateToggleButton();
     void ReloadList(bool resetForm);
     void ResetToNew(bool focusId);
@@ -69,7 +73,12 @@ private:
     HWND m_comboLevelField = nullptr;
     HWND m_lblStatusTitle = nullptr;
     HWND m_lblStatus = nullptr;
+    HWND m_lblPassword = nullptr;
+    HWND m_editPassword = nullptr;
     HWND m_lblHint = nullptr;
+
+    // 员工角色只读详情（「我的信息」，仅员工角色显示）
+    HWND m_readonlyInfo = nullptr;
 
     // 数据缓存（行索引与 m_items 下标一一对应，不使用 lParam 存指针）
     std::vector<core::Employee> m_items;

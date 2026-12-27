@@ -4,7 +4,9 @@
 // 下方：ListView 明细（工号、基本工资、迟到早退次数、扣款、周末/节假日加班天数、
 //       加班费、奖励等级、年度奖励、实发合计）。
 // 预览不写库；执行结算由 PayrollService 负责备份/事务/审计；已结算月份覆盖前需确认。
-// 管理员 / 录入员可预览与结算；员工只读（仅查看已结算列表或已显示的预览结果）。
+// 管理员 / 录入员可预览与结算（按钮为「预览」+「执行结算」）。
+// 员工模式：隐藏「执行结算」按钮，原「预览」按钮文字改为「查询」，点击仅做只读查询：
+//   PayrollService::listByPeriod + 按本人工号过滤 + 汇总本人记录，绝不调用预览/结算。
 #include "payroll_page.h"
 
 #include "app/services.h"
@@ -45,6 +47,7 @@ constexpr int kPreviewWidthDip = 76;
 constexpr int kGenerateLeftDip = 346;
 constexpr int kGenerateWidthDip = 100;
 constexpr int kStateLeftDip = 456;
+constexpr int kStateEmployeeLeftDip = 352; // 员工模式隐藏「执行结算」后，状态提示紧跟「查询」按钮
 constexpr int kSummaryTopDip = 82;
 constexpr int kSummaryHeightDip = 24;
 constexpr int kListTopDip = 112;
@@ -153,7 +156,7 @@ bool PayrollPage::OnCreate() {
         ApplyFont(control);
     }
 
-    ApplyRoleState();
+    ApplyRoleVisibility();
     return true;
 }
 
@@ -186,7 +189,8 @@ void PayrollPage::OnLayout(const RECT& client) {
     place(m_previewButton, margin + Dip(kPreviewLeftDip), rowTop, Dip(kPreviewWidthDip), rowH);
     place(m_generateButton, margin + Dip(kGenerateLeftDip), rowTop, Dip(kGenerateWidthDip), rowH);
 
-    const int stateX = margin + Dip(kStateLeftDip);
+    const bool employeeMode = (role() == UserRole::Employee);
+    const int stateX = margin + Dip(employeeMode ? kStateEmployeeLeftDip : kStateLeftDip);
     int stateW = margin + contentW - stateX;
     if (stateW < 0) {
         stateW = 0;
@@ -217,23 +221,67 @@ void PayrollPage::OnLayout(const RECT& client) {
 }
 
 void PayrollPage::OnRefresh() {
-    ApplyRoleState();
-    if (m_showingPreview && role() == UserRole::Employee) {
-        // 由可操作角色降为员工：保留已显示的预览结果供只读查看，不重新加载覆盖
+    ApplyRoleVisibility();
+    if (role() == UserRole::Employee) {
+        RefreshOwnPayroll();
         return;
     }
     RefreshFromSaved();
 }
 
 void PayrollPage::OnRoleChanged() {
-    ApplyRoleState();
+    if (!ApplyRoleVisibility()) {
+        return;
+    }
+    if (m_periodEdit == nullptr) {
+        return;
+    }
+    if (role() == UserRole::Employee) {
+        RefreshOwnPayroll();
+    } else {
+        RefreshFromSaved();
+    }
 }
 
-void PayrollPage::ApplyRoleState() {
-    const BOOL canOperate = (role() != UserRole::Employee) ? TRUE : FALSE;
-    EnableWindow(m_periodEdit, canOperate);
-    EnableWindow(m_previewButton, canOperate);
-    EnableWindow(m_generateButton, canOperate);
+bool PayrollPage::ApplyRoleVisibility() {
+    if (m_previewButton == nullptr || m_generateButton == nullptr || m_periodEdit == nullptr) {
+        return false;
+    }
+    const bool employeeMode = (role() == UserRole::Employee);
+    bool changed = false;
+    if (!m_visibilityApplied || m_lastEmployeeMode != employeeMode) {
+        changed = true;
+        m_visibilityApplied = true;
+        m_lastEmployeeMode = employeeMode;
+
+        // 员工模式：整块隐藏「执行结算」（而非置灰），「预览」改为只读「查询」
+        ShowWindow(m_generateButton, employeeMode ? SW_HIDE : SW_SHOW);
+        SetWindowTextW(m_previewButton, employeeMode ? L"查询" : L"预览");
+        if (employeeMode) {
+            SetWindowTextW(m_title, L"我的薪酬");
+            SetWindowTextW(m_periodLabel, L"查询月份（YYYY-MM）：");
+        } else {
+            SetWindowTextW(m_title, L"月度结算");
+            SetWindowTextW(m_periodLabel, L"结算月份（YYYY-MM）：");
+        }
+
+        // 月份输入框与主按钮对所有角色保持可用（员工用于只读查询）
+        EnableWindow(m_periodEdit, TRUE);
+        EnableWindow(m_previewButton, TRUE);
+        EnableWindow(m_generateButton, TRUE);
+
+        // 可见性变化后按当前客户区重新布局
+        HWND hwnd = Handle();
+        RECT client{};
+        if (hwnd != nullptr && GetClientRect(hwnd, &client) != FALSE) {
+            const int width = client.right - client.left;
+            const int height = client.bottom - client.top;
+            if (width > 0 && height > 0) {
+                OnLayout(client);
+            }
+        }
+    }
+    return changed;
 }
 
 bool PayrollPage::ReadPeriod(std::string& period) const {
@@ -276,6 +324,65 @@ void PayrollPage::RefreshFromSaved() {
     } else {
         SetStateText(L"已结算数据（" + Utf8ToWide(period) + L"）");
     }
+}
+
+// 员工模式只读查询：按输入月份读取已结算记录，仅保留本人（employeeId()）记录并汇总；
+// 不调用 previewMonthly / generateMonthly，不展示任何其他员工的数据。
+void PayrollPage::RefreshOwnPayroll() {
+    if (m_periodEdit == nullptr) {
+        return;
+    }
+    m_showingPreview = false;
+    const std::string period = TrimAscii(GetControlTextUtf8(m_periodEdit));
+    m_items.clear();
+
+    if (period.empty()) {
+        FillList();
+        SetSummaryText(L"该月暂无我的薪酬记录");
+        SetStateText(L"请输入月份（YYYY-MM）后点击查询");
+        return;
+    }
+    if (!app::isValidMonth(period)) {
+        FillList();
+        SetSummaryText(L"该月暂无我的薪酬记录");
+        SetStateText(L"月份格式不正确，请输入 YYYY-MM（例如 2026-12）");
+        return;
+    }
+
+    const std::string ownEmployeeId = employeeId();
+    if (ownEmployeeId.empty()) {
+        FillList();
+        SetSummaryText(L"当前账号未绑定员工工号，请联系管理员");
+        SetStateText(L"无法查询本人薪酬");
+        return;
+    }
+
+    std::string error;
+    app::PayrollService service(db());
+    std::vector<core::PayrollItem> saved = service.listByPeriod(period, error);
+    if (!error.empty()) {
+        FillList();
+        SetSummaryText(L"读取失败：" + Utf8ToWide(error));
+        SetStateText(L"查询失败");
+        ShowError("查询薪酬记录失败：" + error);
+        return;
+    }
+
+    m_items.reserve(saved.size());
+    for (core::PayrollItem& item : saved) {
+        if (item.employee_id == ownEmployeeId) {
+            m_items.push_back(std::move(item));
+        }
+    }
+
+    FillList();
+    if (m_items.empty()) {
+        SetSummaryText(L"该月暂无我的薪酬记录");
+        SetStateText(L"该月暂无我的薪酬记录");
+        return;
+    }
+    UpdateSummary(period);
+    SetStateText(L"我的薪酬（" + Utf8ToWide(period) + L"，已结算数据）");
 }
 
 void PayrollPage::FillList() {
@@ -335,12 +442,13 @@ void PayrollPage::SetStateText(const std::wstring& text) {
 }
 
 void PayrollPage::OnPreview() {
-    if (role() == UserRole::Employee) {
-        ShowError("当前角色仅可查看已结算数据");
-        return;
-    }
     std::string period;
     if (!ReadPeriod(period)) {
+        return;
+    }
+    if (role() == UserRole::Employee) {
+        // 员工模式：「预览」按钮实为只读「查询」
+        RefreshOwnPayroll();
         return;
     }
 

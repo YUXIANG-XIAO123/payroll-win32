@@ -288,6 +288,23 @@ std::string passwordDigestHex(const std::string& saltHex, const std::string& pas
     return sha256Hex(saltHex + ":" + password, error);
 }
 
+// 为新账号生成随机盐与密码摘要；失败返回 false 并写中文 error
+bool makeSaltAndDigest(const std::string& password, std::string& saltHex, std::string& digestHex,
+                       std::string& error) {
+    saltHex = makeSaltHex(error);
+    if (saltHex.empty()) {
+        return false;
+    }
+    digestHex = passwordDigestHex(saltHex, password, error);
+    if (digestHex.empty()) {
+        return false;
+    }
+    return true;
+}
+
+// 登录密码校验失败时的统一中文提示
+const char* const kPasswordRuleMessage = u8"登录密码长度需为 6-64 位且不能包含空白字符";
+
 // 不提前退出的逐字节比较，降低按比较耗时逐位猜测摘要的可能
 bool constantTimeEquals(const std::string& a, const std::string& b) {
     const std::size_t maxLength = a.size() > b.size() ? a.size() : b.size();
@@ -352,6 +369,20 @@ bool isValidDate(const std::string& text) {
         return false;
     }
     return day >= 1 && day <= daysInMonth(year, month);
+}
+
+bool isValidAccountPassword(const std::string& password) {
+    // 长度按字节计 6..64；空串或超长直接拒绝
+    if (password.size() < 6 || password.size() > 64) {
+        return false;
+    }
+    // 不能包含任何 ASCII 空白字符；其余字符（字母数字符号、UTF-8 中文等）允许
+    for (char ch : password) {
+        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' || ch == '\f') {
+            return false;
+        }
+    }
+    return true;
 }
 
 // ===========================================================================
@@ -622,6 +653,214 @@ ServiceResult EmployeeService::setActive(const std::string& actorRole, const std
         return auditFailed(active ? "员工已设为在职" : "员工已设为离职", error);
     }
     return ServiceResult::success(active ? "员工已设为在职" : "员工已设为离职");
+}
+
+ServiceResult EmployeeService::createWithAccount(const std::string& actorRole,
+                                                 const core::Employee& employee,
+                                                 const std::string& password) {
+    // 仅管理员或录入员可以新增员工并同步创建登录账号
+    if (actorRole != kRoleAdmin && actorRole != kRoleClerk) {
+        return ServiceResult::failure("仅管理员或录入员可以新增员工");
+    }
+
+    // 员工字段校验与现有 create 保持一致
+    const std::string invalid = validateEmployeeFields(employee);
+    if (!invalid.empty()) {
+        return ServiceResult::failure(invalid);
+    }
+    if (!isValidAccountPassword(password)) {
+        return ServiceResult::failure(kPasswordRuleMessage);
+    }
+
+    std::string error;
+    data::EmployeeRepository employeeRepo(m_db);
+    data::UserRepository userRepo(m_db);
+
+    // 事务前先做只读校验，尽量不占用写事务
+    error.clear();
+    const std::optional<core::Employee> existing = employeeRepo.findById(employee.id, error);
+    if (!error.empty()) {
+        return ServiceResult::failure("查询员工失败：" + error);
+    }
+    if (existing.has_value()) {
+        return ServiceResult::failure("工号已存在");
+    }
+
+    error.clear();
+    const bool idCardUsed = employeeRepo.existsIdCard(employee.id_card, std::string(), error);
+    if (!error.empty()) {
+        return ServiceResult::failure("查询身份证号失败：" + error);
+    }
+    if (idCardUsed) {
+        return ServiceResult::failure("身份证号已存在");
+    }
+
+    // 盐与摘要先生成好（失败无需开启事务）；数据库只存盐与摘要，不存明文
+    std::string saltHex;
+    std::string digestHex;
+    if (!makeSaltAndDigest(password, saltHex, digestHex, error)) {
+        return ServiceResult::failure("创建登录账号失败：" + error);
+    }
+
+    // 员工账号：用户名=工号，role=employee，employee_id=工号，显示名=员工姓名
+    core::UserAccount account;
+    account.username = employee.id;
+    account.password_hash = digestHex;
+    account.salt = saltHex;
+    account.role = kRoleEmployee;
+    account.display_name = employee.name;
+    account.employee_id = employee.id;
+    account.active = true;
+
+    error.clear();
+    if (!m_db.begin(error)) {
+        return ServiceResult::failure("开启事务失败：" + error);
+    }
+
+    // 事务内二次确认工号与身份证未被占用
+    error.clear();
+    const std::optional<core::Employee> existingInTx = employeeRepo.findById(employee.id, error);
+    if (!error.empty()) {
+        m_db.rollback();
+        return ServiceResult::failure("查询员工失败：" + error);
+    }
+    if (existingInTx.has_value()) {
+        m_db.rollback();
+        return ServiceResult::failure("工号已存在");
+    }
+    error.clear();
+    const bool idCardUsedInTx = employeeRepo.existsIdCard(employee.id_card, std::string(), error);
+    if (!error.empty()) {
+        m_db.rollback();
+        return ServiceResult::failure("查询身份证号失败：" + error);
+    }
+    if (idCardUsedInTx) {
+        m_db.rollback();
+        return ServiceResult::failure("身份证号已存在");
+    }
+
+    // 用户名=工号：若已被任何账号（同角色或其他角色）占用，明确拒绝
+    error.clear();
+    const std::optional<core::UserAccount> occupied = userRepo.findByUsername(employee.id, error);
+    if (!error.empty()) {
+        m_db.rollback();
+        return ServiceResult::failure("查询账号失败：" + error);
+    }
+    if (occupied.has_value()) {
+        m_db.rollback();
+        return ServiceResult::failure("工号已被其他账号占用（账号已存在）");
+    }
+
+    error.clear();
+    if (!employeeRepo.insert(employee, error)) {
+        m_db.rollback();
+        return ServiceResult::failure("保存失败：" + error);
+    }
+
+    error.clear();
+    if (!userRepo.insert(account, error)) {
+        // 账号写入失败：回滚员工写入，保证员工与账号同生共死
+        m_db.rollback();
+        return ServiceResult::failure("创建登录账号失败（工号已被其他账号占用或账号已存在）：" + error);
+    }
+
+    // 审计：employee.add（不含身份证全量）+ account.create（不含密码/摘要）
+    std::string addAuditError;
+    const bool addAuditOk =
+        writeAudit(m_db, actorRole, "employee.add", employeeSummary(employee), addAuditError);
+    std::string accountAuditError;
+    const bool accountAuditOk = writeAudit(m_db, actorRole, "account.create",
+                                           "账号=" + account.username + " 角色=employee",
+                                           accountAuditError);
+    const bool auditOk = addAuditOk && accountAuditOk;
+    const std::string auditError = !addAuditOk ? addAuditError : accountAuditError;
+
+    error.clear();
+    if (!m_db.commit(error)) {
+        m_db.rollback();
+        return ServiceResult::failure("提交事务失败：" + error);
+    }
+
+    const std::string savedMessage = "员工与登录账号已创建（账号：" + account.username + "）";
+    if (!auditOk) {
+        // 与现有 create 风格一致：业务已提交，不因审计失败回滚，但明确告知
+        return auditFailed(savedMessage, auditError);
+    }
+    return ServiceResult::success(savedMessage);
+}
+
+ServiceResult EmployeeService::resetPassword(const std::string& actorRole,
+                                             const std::string& employeeId,
+                                             const std::string& newPassword) {
+    if (actorRole != kRoleAdmin && actorRole != kRoleClerk) {
+        return ServiceResult::failure("仅管理员或录入员可以重置员工登录密码");
+    }
+
+    std::string error;
+    data::EmployeeRepository employeeRepo(m_db);
+    error.clear();
+    const std::optional<core::Employee> employee = employeeRepo.findById(employeeId, error);
+    if (!error.empty()) {
+        return ServiceResult::failure("查询员工失败：" + error);
+    }
+    if (!employee.has_value()) {
+        return ServiceResult::failure("员工不存在");
+    }
+
+    if (!isValidAccountPassword(newPassword)) {
+        return ServiceResult::failure(kPasswordRuleMessage);
+    }
+
+    data::UserRepository userRepo(m_db);
+    error.clear();
+    const std::optional<core::UserAccount> existing = userRepo.findByUsername(employeeId, error);
+    if (!error.empty()) {
+        return ServiceResult::failure("查询账号失败：" + error);
+    }
+
+    // 目标用户名（=工号）已存在但不是员工账号时，绝不覆盖其他角色的密码
+    if (existing.has_value() && existing->role != kRoleEmployee) {
+        return ServiceResult::failure("账号 " + employeeId + " 已被其他角色占用");
+    }
+
+    std::string saltHex;
+    std::string digestHex;
+    if (!makeSaltAndDigest(newPassword, saltHex, digestHex, error)) {
+        return ServiceResult::failure("生成登录密码摘要失败：" + error);
+    }
+
+    bool created = false;
+    if (existing.has_value()) {
+        // 已有员工账号：只重置密码与盐（每次换新随机盐）
+        error.clear();
+        if (!userRepo.updatePassword(employeeId, digestHex, saltHex, error)) {
+            return ServiceResult::failure("重置登录密码失败：" + error);
+        }
+    } else {
+        // 尚无账号：以工号为用户名新建员工账号
+        core::UserAccount account;
+        account.username = employeeId;
+        account.password_hash = digestHex;
+        account.salt = saltHex;
+        account.role = kRoleEmployee;
+        account.display_name = employee->name;
+        account.employee_id = employeeId;
+        account.active = true;
+
+        error.clear();
+        if (!userRepo.insert(account, error)) {
+            return ServiceResult::failure("创建登录账号失败：" + error);
+        }
+        created = true;
+    }
+
+    // 审计只记录工号与操作类型，不写密码或摘要
+    const std::string detail = "工号=" + employeeId + " 操作=" + (created ? "创建" : "重置");
+    error.clear();
+    if (!writeAudit(m_db, actorRole, "employee.password", detail, error)) {
+        return auditFailed(created ? "员工登录密码已创建" : "员工登录密码已重置", error);
+    }
+    return ServiceResult::success(created ? "员工登录密码已创建" : "员工登录密码已重置");
 }
 
 // ===========================================================================

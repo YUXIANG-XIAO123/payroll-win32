@@ -1671,6 +1671,265 @@ void testAuthService() {
     checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users"), 4, "新增绑定账号后 users 共 4 个");
 }
 
+// ---------------------------------------------------------------------------
+// 10. 员工账号：新增员工同步创建账号 / 重置密码 / 审计
+// ---------------------------------------------------------------------------
+
+void testEmployeeAccounts() {
+    section("员工账号：新增同步创建账号与重置密码");
+    TempDb t("empacc");
+    if (!t.init()) {
+        check(false, "初始化临时数据库（" + t.error + "）");
+        return;
+    }
+
+    // ---- 登录密码规则辅助 ----
+    check(isValidAccountPassword("pass1234"), "普通密码合法");
+    check(isValidAccountPassword("abc123"), "恰好 6 位合法");
+    check(isValidAccountPassword(std::string(64, 'a')), "恰好 64 位合法");
+    check(!isValidAccountPassword(std::string(65, 'a')), "65 位超长被拒绝");
+    check(!isValidAccountPassword("12345"), "5 位过短被拒绝");
+    check(!isValidAccountPassword(""), "空密码被拒绝");
+    check(!isValidAccountPassword("pass 1234"), "含空格被拒绝");
+    check(!isValidAccountPassword("pass\t1234"), "含制表符被拒绝");
+    check(!isValidAccountPassword("pass\n1234"), "含换行被拒绝");
+    check(!isValidAccountPassword("pass\r1234"), "含回车被拒绝");
+    check(!isValidAccountPassword("ab\vcd12"), "含垂直制表符被拒绝");
+    check(!isValidAccountPassword("ab\fcd12"), "含换页符被拒绝");
+    check(isValidAccountPassword(u8"密码abc123"), "含 UTF-8 中文密码合法");
+    check(isValidAccountPassword("p@ss!#%^"), "含符号密码合法");
+
+    EmployeeService employees(t.db);
+    AuthService auth(t.db);
+    UserRepository users(t.db);
+    std::string err;
+
+    // ---- admin 新增 E101：员工与账号同时创建 ----
+    ServiceResult r101 = employees.createWithAccount(
+        kRoleAdmin, makeEmployee("E101", "账号测试", "TEST-ID-0101", 1), "pass1234");
+    checkOk(r101, "admin 新增 E101 并同步创建账号成功");
+    checkStr(r101.message, "员工与登录账号已创建（账号：E101）", "E101 成功提示含账号");
+    err.clear();
+    const std::optional<Employee> e101 = employees.findById("E101", err);
+    check(err.empty() && e101.has_value() && e101->name == "账号测试", "E101 员工档案已写入");
+    err.clear();
+    const std::optional<UserAccount> u101 = users.findByUsername("E101", err);
+    check(err.empty() && u101.has_value(), "E101 登录账号已写入 users");
+    if (u101.has_value()) {
+        checkStr(u101->role, kRoleEmployee, "E101 账号角色为 employee");
+        checkStr(u101->employee_id, "E101", "E101 账号绑定 employee_id=E101");
+        checkStr(u101->display_name, "账号测试", "E101 账号显示名为员工姓名");
+        check(u101->active, "E101 账号默认启用");
+        check(isLowerHex(u101->salt, 32), "E101 账号盐为 32 位十六进制");
+        check(isLowerHex(u101->password_hash, 64), "E101 账号密码摘要为 64 位十六进制");
+        check(!containsText(u101->password_hash, "pass1234") && !containsText(u101->salt, "pass1234"),
+              "E101 账号哈希与盐不含明文密码");
+    }
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users WHERE username = 'E101' AND role = 'employee' "
+                             "AND employee_id = 'E101' AND active = 1"),
+             1, "users 表存在 E101 员工账号记录");
+    const LoginResult login101 = auth.login("E101", "pass1234");
+    check(login101.ok, "E101 / pass1234 登录成功");
+    checkStr(login101.role, kRoleEmployee, "E101 登录角色为 employee");
+    checkStr(login101.employeeId, "E101", "E101 登录返回 employeeId=E101");
+    checkStr(login101.displayName, "账号测试", "E101 登录返回 displayName=账号测试");
+    check(!auth.login("E101", "wrongpass").ok, "E101 错误密码登录失败");
+
+    // ---- clerk 也可新增并同步创建账号 ----
+    ServiceResult r102 = employees.createWithAccount(
+        kRoleClerk, makeEmployee("E102", "录入员建", "TEST-ID-0102", 2), "clerk1234");
+    checkOk(r102, "clerk 新增 E102 并同步创建账号成功");
+    checkStr(r102.message, "员工与登录账号已创建（账号：E102）", "E102 成功提示含账号");
+    const LoginResult login102 = auth.login("E102", "clerk1234");
+    check(login102.ok && login102.role == kRoleEmployee, "E102 登录成功且角色为 employee");
+    checkStr(login102.employeeId, "E102", "E102 登录返回 employeeId=E102");
+    checkStr(login102.displayName, "录入员建", "E102 登录返回 displayName");
+
+    // ---- 权限与密码校验：失败不写员工/账号/审计 ----
+    const long long empCountBefore = scalarInt(t.db, "SELECT COUNT(*) FROM employees");
+    const long long userCountBefore = scalarInt(t.db, "SELECT COUNT(*) FROM users");
+    const long long auditCountBefore = scalarInt(t.db, "SELECT COUNT(*) FROM audit_log");
+    checkFail(employees.createWithAccount(kRoleEmployee,
+                                          makeEmployee("E103", "越权新增", "TEST-ID-0103", 1), "pass1234"),
+              "仅管理员或录入员", "employee 角色调用 createWithAccount 被拒绝");
+    checkFail(employees.createWithAccount(kRoleAdmin,
+                                          makeEmployee("E103", "短密码", "TEST-ID-0103", 1), "123"),
+              "登录密码", "短密码 123 被拒绝");
+    checkFail(employees.createWithAccount(kRoleAdmin,
+                                          makeEmployee("E103", "空密码", "TEST-ID-0103", 1), ""),
+              "登录密码", "空密码被拒绝");
+    checkFail(employees.createWithAccount(kRoleAdmin,
+                                          makeEmployee("E103", "空格密码", "TEST-ID-0103", 1), "pass 1234"),
+              "登录密码", "含空格密码 pass 1234 被拒绝");
+    checkFail(employees.createWithAccount(kRoleAdmin,
+                                          makeEmployee("E103", "制表符密码", "TEST-ID-0103", 1), "pass\t1234"),
+              "登录密码", "含制表符密码被拒绝");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM employees"), empCountBefore,
+             "失败新增不写入员工（employees 计数不变）");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users"), userCountBefore,
+             "失败新增不写入账号（users 计数不变）");
+    err.clear();
+    check(!employees.findById("E103", err).has_value(), "失败新增后查不到 E103");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM audit_log"), auditCountBefore, "失败新增不写审计");
+
+    // ---- 重复工号：先普通 create 再 createWithAccount；反向亦然 ----
+    checkOk(employees.create(kRoleAdmin, makeEmployee("E103", "普通新增", "TEST-ID-0103", 1)),
+            "普通 create E103 成功");
+    checkFail(employees.createWithAccount(kRoleAdmin,
+                                          makeEmployee("E103", "重复新增", "TEST-ID-0199", 1), "pass1234"),
+              "工号已存在", "已有员工 E103 再 createWithAccount 被拒绝");
+
+    ServiceResult r104 = employees.createWithAccount(
+        kRoleAdmin, makeEmployee("E104", "反向重复", "TEST-ID-0104", 1), "pass1234");
+    checkOk(r104, "createWithAccount E104 成功");
+    checkFail(employees.create(kRoleAdmin, makeEmployee("E104", "再普通新增", "TEST-ID-0140", 1)),
+              "工号已存在", "已建账号工号 E104 再普通 create 被拒绝");
+
+    // ---- 工号与已有账号冲突（其他角色）：失败且员工不落库 ----
+    UserAccount clerkGhost;
+    clerkGhost.username = "E105";
+    clerkGhost.password_hash = std::string(64, 'b');
+    clerkGhost.salt = std::string(32, 'a');
+    clerkGhost.role = kRoleClerk;
+    clerkGhost.display_name = "占用账号";
+    clerkGhost.employee_id.clear();
+    clerkGhost.active = true;
+    err.clear();
+    check(users.insert(clerkGhost, err) && err.empty(), "预置 username=E105 的 clerk 账号");
+    checkFail(employees.createWithAccount(kRoleAdmin,
+                                          makeEmployee("E105", "账号冲突", "TEST-ID-0105", 1), "pass1234"),
+              "占用", "工号与已有账号冲突时 createWithAccount 被拒绝");
+    err.clear();
+    check(!employees.findById("E105", err).has_value(), "账号冲突时员工写入已回滚（E105 不存在）");
+    err.clear();
+    const std::optional<UserAccount> u105 = users.findByUsername("E105", err);
+    check(err.empty() && u105.has_value() && u105->role == kRoleClerk &&
+              u105->password_hash == clerkGhost.password_hash && u105->salt == clerkGhost.salt,
+          "冲突时已有 clerk 账号未被修改");
+
+    // ---- resetPassword：已有员工但无账号 -> 首次创建 ----
+    checkOk(employees.create(kRoleAdmin, makeEmployee("E106", "忘记密码", "TEST-ID-0106", 1)),
+            "普通 create E106（尚无登录账号）");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users WHERE username = 'E106'"), 0,
+             "E106 尚无登录账号");
+    ServiceResult reset1 = employees.resetPassword(kRoleAdmin, "E106", "newpass1");
+    checkOk(reset1, "admin 为 E106 创建登录密码成功");
+    checkStr(reset1.message, "员工登录密码已创建", "首次重置提示已创建");
+    const LoginResult login106a = auth.login("E106", "newpass1");
+    check(login106a.ok && login106a.role == kRoleEmployee, "E106 / newpass1 登录成功且角色为 employee");
+    checkStr(login106a.employeeId, "E106", "E106 登录返回 employeeId=E106");
+    checkStr(login106a.displayName, "忘记密码", "E106 登录返回 displayName=忘记密码");
+    err.clear();
+    const std::optional<UserAccount> u106a = users.findByUsername("E106", err);
+    check(err.empty() && u106a.has_value() && isLowerHex(u106a->salt, 32) &&
+              isLowerHex(u106a->password_hash, 64),
+          "E106 账号盐与摘要格式正确");
+    check(u106a.has_value() && u106a->active, "E106 账号默认启用");
+    const std::string salt106a = u106a.has_value() ? u106a->salt : std::string();
+    const std::string hash106a = u106a.has_value() ? u106a->password_hash : std::string();
+
+    // ---- 再次 resetPassword：旧密码失效、新密码生效、换新盐 ----
+    ServiceResult reset2 = employees.resetPassword(kRoleAdmin, "E106", "newpass2");
+    checkOk(reset2, "admin 重置 E106 密码成功");
+    checkStr(reset2.message, "员工登录密码已重置", "再次重置提示已重置");
+    check(!auth.login("E106", "newpass1").ok, "重置后旧密码 newpass1 登录失败");
+    const LoginResult login106b = auth.login("E106", "newpass2");
+    check(login106b.ok && login106b.employeeId == "E106", "重置后新密码 newpass2 登录成功");
+    err.clear();
+    const std::optional<UserAccount> u106b = users.findByUsername("E106", err);
+    check(err.empty() && u106b.has_value() && u106b->salt != salt106a &&
+              u106b->password_hash != hash106a,
+          "重置后换用新随机盐与新摘要");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users WHERE username = 'E106'"), 1,
+             "重置密码不新增重复账号");
+
+    // ---- clerk 也能重置 ----
+    ServiceResult reset3 = employees.resetPassword(kRoleClerk, "E106", "clerkpw3");
+    checkOk(reset3, "clerk 重置 E106 密码成功");
+    checkStr(reset3.message, "员工登录密码已重置", "clerk 重置提示已重置");
+    check(auth.login("E106", "clerkpw3").ok, "clerk 重置后的新密码可登录");
+    check(!auth.login("E106", "newpass2").ok, "clerk 重置后旧密码失效");
+
+    // ---- resetPassword 权限与非法参数 ----
+    checkFail(employees.resetPassword(kRoleEmployee, "E106", "hackpass1"), "仅管理员或录入员",
+              "employee 角色调用 resetPassword 被拒绝");
+    check(auth.login("E106", "clerkpw3").ok, "越权重置失败后原密码仍有效");
+    checkFail(employees.resetPassword(kRoleAdmin, "E999", "newpass1"), "员工不存在",
+              "不存在员工重置密码被拒绝");
+    checkFail(employees.resetPassword(kRoleAdmin, "E106", "123"), "登录密码",
+              "重置为过短密码 123 被拒绝");
+    checkFail(employees.resetPassword(kRoleAdmin, "E106", "pass 1234"), "登录密码",
+              "重置为含空格密码被拒绝");
+    check(auth.login("E106", "clerkpw3").ok, "非法密码重置失败后原密码仍有效");
+
+    // ---- 同名账号为其他角色（admin）：拒绝重置，不覆盖其密码 ----
+    UserAccount adminGhost;
+    adminGhost.username = "E107";
+    adminGhost.password_hash = std::string(64, 'c');
+    adminGhost.salt = std::string(32, 'd');
+    adminGhost.role = kRoleAdmin;
+    adminGhost.display_name = "占用管理员账号";
+    adminGhost.employee_id.clear();
+    adminGhost.active = true;
+    err.clear();
+    check(users.insert(adminGhost, err) && err.empty(), "预置 username=E107 的 admin 账号");
+    checkOk(employees.create(kRoleAdmin, makeEmployee("E107", "同名员工", "TEST-ID-0107", 1)),
+            "普通 create 员工 E107（与 admin 账号同名）");
+    checkFail(employees.resetPassword(kRoleAdmin, "E107", "newpass1"), "已被其他角色占用",
+              "重置密码遇到同名非员工账号被拒绝");
+    err.clear();
+    const std::optional<UserAccount> u107 = users.findByUsername("E107", err);
+    check(err.empty() && u107.has_value() && u107->role == kRoleAdmin &&
+              u107->password_hash == adminGhost.password_hash && u107->salt == adminGhost.salt,
+          "同名 admin 账号角色与密码未被覆盖");
+
+    // ---- 审计 ----
+    std::string auditErr;
+    const std::vector<AuditEntry> logs = loadAudit(t.db, auditErr);
+    check(auditErr.empty(), "读取审计日志");
+    const AuditEntry* addLog = findLog(logs, "employee.add", "工号=E101", kRoleAdmin);
+    check(addLog != nullptr, "createWithAccount 写入 employee.add 审计");
+    const AuditEntry* accLog =
+        findLog(logs, "account.create", "账号=E101 角色=employee", kRoleAdmin);
+    check(accLog != nullptr, "createWithAccount 写入 account.create 审计");
+    check(findLog(logs, "employee.add", "工号=E102", kRoleClerk) != nullptr,
+          "clerk 新增 E102 的 employee.add 审计角色为 clerk");
+    check(findLog(logs, "account.create", "账号=E102 角色=employee", kRoleClerk) != nullptr,
+          "clerk 新增 E102 的 account.create 审计角色为 clerk");
+    check(findLog(logs, "employee.password", "工号=E106 操作=创建", kRoleAdmin) != nullptr,
+          "resetPassword 首次创建写入 employee.password 操作=创建");
+    check(findLog(logs, "employee.password", "工号=E106 操作=重置", kRoleAdmin) != nullptr,
+          "resetPassword 重置写入 employee.password 操作=重置");
+    check(findLog(logs, "employee.password", "工号=E106 操作=重置", kRoleClerk) != nullptr,
+          "clerk 重置密码的 employee.password 审计角色为 clerk");
+    checkInt(countLogs(logs, "employee.password"), 3, "仅 3 次成功创建/重置写入 employee.password");
+    checkInt(countLogs(logs, "account.create"), 3, "仅 3 次成功新增写入 account.create（E101/E102/E104）");
+    checkInt(countLogs(logs, "employee.add"), 6, "employee.add 共 6 条（失败新增不写）");
+
+    bool secretLeaked = false;
+    bool idCardLeaked = false;
+    for (const AuditEntry& entry : logs) {
+        if (entry.action != "employee.add" && entry.action != "account.create" &&
+            entry.action != "employee.password") {
+            continue;
+        }
+        if (containsText(entry.detail, "pass1234") || containsText(entry.detail, "clerk1234") ||
+            containsText(entry.detail, "newpass1") || containsText(entry.detail, "newpass2") ||
+            containsText(entry.detail, "clerkpw3") || containsText(entry.detail, "hackpass1")) {
+            secretLeaked = true;
+        }
+        if (containsText(entry.detail, "TEST-ID-")) {
+            idCardLeaked = true;
+        }
+    }
+    check(!secretLeaked, "员工账号相关审计 detail 不含任何明文密码");
+    check(!idCardLeaked, "员工账号相关审计 detail 不含完整身份证号");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users WHERE password_hash LIKE '%pass1234%' OR "
+                             "salt LIKE '%pass1234%' OR password_hash LIKE '%newpass1%' OR "
+                             "password_hash LIKE '%newpass2%' OR password_hash LIKE '%clerkpw3%'"),
+             0, "users 表不存明文密码");
+}
+
 } // namespace
 
 int runAppTests() {
@@ -1686,6 +1945,7 @@ int runAppTests() {
         testComplaintService();
         testReportService();
         testAuthService();
+        testEmployeeAccounts();
     } catch (const std::exception& ex) {
         ++g_failed;
         std::cout << "  [FAIL] 未捕获异常: " << ex.what() << "\n";

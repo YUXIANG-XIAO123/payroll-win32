@@ -74,6 +74,13 @@ public:
     // 有历史记录 -> 置 active=0（离职）；无历史 -> 直接删除；写审计 employee.deactivate。
     ServiceResult deactivate(const std::string& actorRole, const std::string& id);
     ServiceResult setActive(const std::string& actorRole, const std::string& id, bool active);
+    // 新增员工并同时创建员工登录账号（用户名=工号，role=employee，employee_id=工号）；
+    // 仅 admin/clerk 可调用；员工与账号在同一事务内，任一失败整体回滚。
+    ServiceResult createWithAccount(const std::string& actorRole, const core::Employee& employee,
+                                    const std::string& password);
+    // 为员工创建或重置登录密码（账号不存在则以工号新建员工账号）；仅 admin/clerk 可调用。
+    ServiceResult resetPassword(const std::string& actorRole, const std::string& employeeId,
+                                const std::string& newPassword);
 
 private:
     data::Database& m_db;
@@ -172,5 +179,6 @@ private:
 // 供测试/UI 复用的校验辅助（实现在 services.cpp）
 bool isValidDate(const std::string& text); // YYYY-MM-DD 且为真实日历日期
 bool isValidMonth(const std::string& text); // YYYY-MM，月份 01..12
+bool isValidAccountPassword(const std::string& password); // 6..64 字符，不含空白字符
 
 }  // namespace payroll::app

@@ -13,10 +13,12 @@ PageBase::~PageBase() {
     }
 }
 
-bool PageBase::Create(HWND parent, HINSTANCE instance, data::Database& db, UserRole role, UINT dpi) {
+bool PageBase::Create(HWND parent, HINSTANCE instance, data::Database& db, UserRole role,
+                      const std::string& employeeId, UINT dpi) {
     m_instance = instance;
     m_db = &db;
     m_role = role;
+    m_employeeId = employeeId;
     m_dpi = (dpi != 0) ? dpi : 96;
 
     WNDCLASSEXW wc{};

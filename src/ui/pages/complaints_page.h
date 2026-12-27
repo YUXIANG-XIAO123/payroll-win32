@@ -22,7 +22,9 @@ protected:
     bool OnCommand(int id, int code) override;
 
 private:
-    void ApplyRoleState();
+    // 按角色显示/隐藏控件（员工隐藏处理投诉区与提交工号输入），可见性变化后重跑布局。
+    // 返回是否发生了角色可见性变化。
+    bool ApplyRoleVisibility();
     int CurrentFilter() const;
     void RefreshList();
     void FillList();
@@ -54,6 +56,11 @@ private:
     HWND m_resolveDateLabel = nullptr;
     HWND m_resolveDateEdit = nullptr;
     HWND m_resolveButton = nullptr;
+
+    // 角色可见性已应用状态（用于判断是否需要重跑布局）
+    bool m_visibilityApplied = false;
+    bool m_lastAdmin = false;
+    bool m_lastEmployee = false;
 };
 
 } // namespace payroll::ui

@@ -1,4 +1,5 @@
 // PayrollWin32 · 考勤管理页面（按月份/员工查询，统计，录入/修改/删除）
+// 角色可见：管理员/录入员显示完整筛选与录入表单；员工隐藏表单，仅按月份查看本人考勤。
 #pragma once
 
 #include "core/model.h"
@@ -26,7 +27,9 @@ private:
     enum class Mode { New, Edit };
 
     bool IsEditableRole() const;
-    void ApplyRoleState();
+    // 按角色显示/隐藏控件（员工隐藏工号筛选与整个录入表单），可见性变化后重跑布局。
+    // 返回是否发生了角色可见性变化。
+    bool ApplyRoleVisibility();
     void ReloadList(bool resetForm);
     void ResetToNew(bool focusEmployee);
     void LoadRecordIntoForm(int row);
@@ -72,6 +75,10 @@ private:
     int m_selectedIndex = -1;
     Mode m_mode = Mode::New;
     bool m_populating = false; // 程序性刷新列表/选中时屏蔽 LVN_ITEMCHANGED
+
+    // 角色可见性已应用状态（用于判断是否需要重跑布局）
+    bool m_visibilityApplied = false;
+    bool m_lastEmployeeMode = false;
 };
 
 } // namespace payroll::ui

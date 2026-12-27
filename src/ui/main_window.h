@@ -43,8 +43,11 @@ private:
     void DestroyFonts() noexcept;
     void ApplyFonts();
 
+    void BuildPagePlan();
     bool CreatePages();
-    void SelectPage(int index);
+    bool CreatePage(NavPage page);
+    void SelectPage(int navIndex);
+    const wchar_t* PageTitleFor(NavPage page) const;
     void UpdateStatusBar();
 
     data::Database& m_db;
@@ -66,7 +69,9 @@ private:
     HBRUSH m_lineBrush = nullptr;
 
     RECT m_headerRect{};
-    std::vector<std::unique_ptr<PageBase>> m_pages;
+    std::vector<std::unique_ptr<PageBase>> m_pages; // 下标为 NavPage；当前角色无权访问的页面为空
+    std::vector<int> m_navPages;                    // 左侧导航第 i 项对应的 NavPage
+    std::vector<std::wstring> m_navTitles;          // 左侧导航第 i 项的显示标题
     int m_currentPageIndex = 0;
     UserRole m_currentRole = UserRole::Admin;
     bool m_switchRequested = false;
