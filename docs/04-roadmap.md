@@ -24,13 +24,13 @@
 - [ ] DPI 125% / 150% 抽测（100% 下显示与缩放正常）
 - **DoD**：`Debug|x64` 生成成功，无警告错误；启动后可见主框架并切换全部占位页面
 
-### M2 · 核心业务、数据层与测试
+### M2 · 核心业务、数据层与测试（2026-12-27 完成）
 
 - [x] SQLite 方案确定：使用 Windows SDK 自带 `winsqlite3`（SDK 头文件 3.43.2，系统 DLL 实测 3.53.4；sqlite.org 直连超时，故不引入 amalgamation）
 - [x] `core`：Employee / AttendanceRecord / PayrollItem / Complaint 模型与金额规则（M1 已完成，289 项检查通过）
 - [x] `data`：SQLite 封装、事务 RAII、建表/初始化数据、各 Repository、Online Backup（`src/data` 已实现）
 - [x] `app`：EmployeeService / AttendanceService / PayrollService / ComplaintService / ReportService（`src/app/services.cpp` 已实现）
-- [ ] 核心单测（工资、扣款、加班、奖励等级、舍入边界）+ 数据层/服务层集成测试全绿（`PayrollM2Tests` 已加入解决方案，待运行验证）
+- [x] 核心单测（工资、扣款、加班、奖励等级、舍入边界）+ 数据层/服务层集成测试全绿（2026-12-27：`PayrollCoreTests` 289 项、`PayrollM2Tests` 数据层通过 + 服务层 386 项 0 失败）
 - [x] 旧版 txt 数据导入工具（`scripts/import_legacy.py`，样例数据与 SQL 输出已验证）与迁移报告
 - **DoD**：给定样例的结算结果与需求第 4.5 节一致；数据库唯一/外键/事务测试通过
 
