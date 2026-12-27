@@ -1,5 +1,14 @@
+// PayrollWin32 · 主窗口实现（M3：右侧托管各业务页面）
 #include "main_window.h"
 
+#include "page_base.h"
+#include "pages/attendance_page.h"
+#include "pages/complaints_page.h"
+#include "pages/dashboard_page.h"
+#include "pages/employees_page.h"
+#include "pages/payroll_page.h"
+#include "pages/reports_page.h"
+#include "pages/settings_page.h"
 #include "resource.h"
 
 #include <commctrl.h>
@@ -8,7 +17,6 @@
 #include <iterator>
 #include <string>
 
-// 显式声明所需系统链接库，降低工程漏配依赖导致链接失败的风险。
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
@@ -19,56 +27,40 @@ namespace {
 constexpr wchar_t kWindowClassName[] = L"PayrollMainWindow";
 constexpr wchar_t kWindowTitle[] = L"员工薪酬管理系统";
 
-// ---- 布局尺寸（全部为 DIP，运行时乘以 窗口DPI/96）--------------------------------
-
+// ---- 布局尺寸（DIP，运行时按窗口 DPI 缩放）----
 constexpr int kDefaultWidthDip = 1280;
-constexpr int kDefaultHeightDip = 800;
-constexpr int kMinWidthDip = 960;
-constexpr int kMinHeightDip = 640;
+constexpr int kDefaultHeightDip = 820;
+constexpr int kMinWidthDip = 1040;
+constexpr int kMinHeightDip = 680;
 
-constexpr int kHeaderHeightDip = 60;          // 顶部工具条区域高度
-constexpr int kHeaderPaddingDip = 20;         // 顶部区域左右内边距
-constexpr int kHeaderTitleWidthDip = 360;     // 标题文字最大宽度
-constexpr int kRoleLabelWidthDip = 84;        // 「当前角色：」标签宽度
-constexpr int kRoleComboWidthDip = 140;       // 角色下拉框宽度
-constexpr int kRoleComboClosedHeightDip = 26; // 角色下拉框收起时高度（用于垂直居中）
-constexpr int kRoleComboDropHeightDip = 240;  // 角色下拉框展开列表总高度
-constexpr int kHeaderGapDip = 8;              // 标签与下拉框间距
+constexpr int kHeaderHeightDip = 60;
+constexpr int kHeaderPaddingDip = 20;
+constexpr int kHeaderTitleWidthDip = 360;
+constexpr int kRoleLabelWidthDip = 84;
+constexpr int kRoleComboWidthDip = 140;
+constexpr int kRoleComboClosedHeightDip = 26;
+constexpr int kRoleComboDropHeightDip = 240;
+constexpr int kHeaderGapDip = 8;
 
-constexpr int kOuterMarginDip = 12;           // 内容区外边距
-constexpr int kContentTopGapDip = 10;         // 顶部区域与内容区间距
-constexpr int kNavWidthDip = 184;             // 左侧导航宽度
-constexpr int kPagePaddingDip = 24;           // 右侧页面文字内边距
+constexpr int kOuterMarginDip = 12;
+constexpr int kContentTopGapDip = 10;
+constexpr int kNavWidthDip = 168;
 
 constexpr COLORREF kWhiteColor = RGB(255, 255, 255);
 constexpr COLORREF kLineColor = RGB(224, 224, 224);
 constexpr COLORREF kTextColor = RGB(32, 32, 32);
 
-// ---- 导航页与角色的静态描述 -----------------------------------------------------
-
-struct PageDescriptor {
-    const wchar_t* title;
-    const wchar_t* summary;
+constexpr const wchar_t* kPageTitles[] = {
+    L"仪表盘",
+    L"员工档案",
+    L"考勤管理",
+    L"薪酬设置",
+    L"月度结算",
+    L"投诉管理",
+    L"报表",
 };
-
-constexpr PageDescriptor kPages[] = {
-    {L"仪表盘",
-     L"当月考勤与薪酬概览、待处理投诉提醒、常用入口。"},
-    {L"员工档案",
-     L"维护员工基本信息：工号、身份证号、姓名、性别、职位级别（1–10）与在职状态；支持按工号 / 姓名搜索与筛选。"},
-    {L"考勤管理",
-     L"按员工与日期录入考勤：正常、迟到早退、请假、周末加班、节假日放假、节假日加班；支持按月筛选与考勤统计。"},
-    {L"薪酬设置",
-     L"维护职位薪酬等级表（1–10 级）与出勤奖励等级表（1–3 级），金额修改后从下一次结算起生效。"},
-    {L"月度结算",
-     L"选择结算月份，计算基本工资、迟到早退扣款、周末 / 节假日加班费；12 月结算自动叠加年度出勤奖励。"},
-    {L"投诉管理",
-     L"员工提交投诉；管理员查看未解决 / 已解决投诉，填写处理意见与处理日期并标记已解决。"},
-    {L"报表",
-     L"查看月度薪酬汇总报表与员工薪资对比柱状图，并导出 UTF-8 CSV 报表。"},
-};
-static_assert(std::size(kPages) == static_cast<std::size_t>(NavPage::Count),
-              "kPages 必须与 NavPage 枚举一一对应");
+static_assert(std::size(kPageTitles) == static_cast<std::size_t>(NavPage::Count),
+              "kPageTitles 必须与 NavPage 枚举一一对应");
 
 constexpr const wchar_t* kRoleNames[] = {
     L"管理员",
@@ -78,34 +70,13 @@ constexpr const wchar_t* kRoleNames[] = {
 static_assert(std::size(kRoleNames) == static_cast<std::size_t>(UserRole::Count),
               "kRoleNames 必须与 UserRole 枚举一一对应");
 
-const PageDescriptor& PageAt(NavPage page) noexcept {
-    return kPages[static_cast<std::size_t>(page)];
-}
-
-const wchar_t* RoleName(UserRole role) noexcept {
-    return kRoleNames[static_cast<std::size_t>(role)];
-}
-
-std::wstring BuildPageText(NavPage page, UserRole role) {
-    const PageDescriptor& info = PageAt(page);
-    std::wstring text;
-    text.reserve(256);
-    text += L"【";
-    text += info.title;
-    text += L"】\r\n\r\n";
-    text += info.summary;
-    text += L"\r\n\r\n当前角色：";
-    text += RoleName(role);
-    text += L"\r\n\r\n（M1 界面骨架占位页面，业务功能将在后续里程碑接入。）";
-    return text;
-}
-
-// 将控件 ID 转换为 CreateWindowExW / SetWindowLongPtrW 需要的 HMENU。
 HMENU ToControlId(int id) noexcept {
     return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id));
 }
 
 }  // namespace
+
+MainWindow::MainWindow(data::Database& db) noexcept : m_db(db) {}
 
 MainWindow::~MainWindow() noexcept {
     DestroyFonts();
@@ -124,7 +95,6 @@ bool MainWindow::Create(HINSTANCE instance, int showCmd) {
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = 0;
     wc.lpfnWndProc = &MainWindow::StaticWndProc;
     wc.hInstance = instance;
     wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
@@ -137,7 +107,6 @@ bool MainWindow::Create(HINSTANCE instance, int showCmd) {
         return false;
     }
 
-    // 初始窗口尺寸：客户端 1280x800 DIP，按主显示器 DPI 换算为物理像素。
     const UINT systemDpi = win32::GetSystemDpi();
     const DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
     RECT windowRect{0, 0,
@@ -169,7 +138,6 @@ LRESULT CALLBACK MainWindow::StaticWndProc(HWND hwnd, UINT message, WPARAM wPara
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
         }
     }
-
     if (self != nullptr) {
         return self->WndProc(hwnd, message, wParam, lParam);
     }
@@ -186,7 +154,6 @@ LRESULT MainWindow::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         return 0;
 
     case WM_NCDESTROY:
-        // 窗口已销毁：解绑 this 指针，后续消息不再路由到已销毁的对象。
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         m_hwnd = nullptr;
         return DefWindowProcW(hwnd, message, wParam, lParam);
@@ -245,71 +212,33 @@ bool MainWindow::OnCreate() {
 
     const DWORD staticStyle = WS_CHILD | WS_VISIBLE | SS_NOPREFIX;
 
-    // 顶部工具条：标题
     m_headerTitle = CreateWindowExW(0, L"STATIC", kWindowTitle,
                                     staticStyle | SS_LEFT | SS_CENTERIMAGE,
                                     0, 0, 0, 0, m_hwnd, ToControlId(IDC_HEADER_TITLE),
                                     m_instance, nullptr);
-    if (m_headerTitle == nullptr) {
-        return false;
-    }
-
-    // 顶部工具条：角色标签 + 角色下拉框（占位，不涉及权限逻辑）
     m_roleLabel = CreateWindowExW(0, L"STATIC", L"当前角色：",
                                   staticStyle | SS_RIGHT | SS_CENTERIMAGE,
                                   0, 0, 0, 0, m_hwnd, ToControlId(IDC_ROLE_LABEL),
                                   m_instance, nullptr);
-    if (m_roleLabel == nullptr) {
-        return false;
-    }
-
     m_roleCombo = CreateWindowExW(0, L"COMBOBOX", nullptr,
                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
                                   0, 0, 0, 0, m_hwnd, ToControlId(IDC_ROLE_COMBO),
                                   m_instance, nullptr);
-    if (m_roleCombo == nullptr) {
-        return false;
-    }
-
-    // 左侧导航
     m_nav = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
                             WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP |
                                 LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
                             0, 0, 0, 0, m_hwnd, ToControlId(IDC_NAV_LIST),
                             m_instance, nullptr);
-    if (m_nav == nullptr) {
-        return false;
-    }
-
-    // 右侧页面容器：白色面板 + 占位文字（文字作为后创建的同级窗口覆盖在面板之上）
-    m_pagePanel = CreateWindowExW(WS_EX_CLIENTEDGE, L"STATIC", nullptr,
-                                  WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
-                                  0, 0, 0, 0, m_hwnd, ToControlId(IDC_PAGE_PANEL),
-                                  m_instance, nullptr);
-    if (m_pagePanel == nullptr) {
-        return false;
-    }
-
-    m_pageText = CreateWindowExW(0, L"STATIC", nullptr,
-                                 staticStyle | SS_LEFT,
-                                 0, 0, 0, 0, m_hwnd, ToControlId(IDC_PAGE_TEXT),
-                                 m_instance, nullptr);
-    if (m_pageText == nullptr) {
-        return false;
-    }
-
-    // 底部状态栏
     m_status = CreateWindowExW(0, STATUSCLASSNAMEW, nullptr,
                                WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
                                0, 0, 0, 0, m_hwnd, ToControlId(IDC_STATUS_BAR),
                                m_instance, nullptr);
-    if (m_status == nullptr) {
+    if (!m_headerTitle || !m_roleLabel || !m_roleCombo || !m_nav || !m_status) {
         return false;
     }
 
-    // 填充导航项与角色项
-    for (const PageDescriptor& page : kPages) {
-        SendMessageW(m_nav, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(page.title));
+    for (const wchar_t* title : kPageTitles) {
+        SendMessageW(m_nav, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(title));
     }
     for (const wchar_t* roleName : kRoleNames) {
         SendMessageW(m_roleCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(roleName));
@@ -317,8 +246,32 @@ bool MainWindow::OnCreate() {
     SendMessageW(m_roleCombo, CB_SETCURSEL, static_cast<WPARAM>(UserRole::Admin), 0);
 
     ApplyFonts();
+    if (!CreatePages()) {
+        return false;
+    }
     Layout();
     SelectPage(static_cast<int>(NavPage::Dashboard));
+    return true;
+}
+
+bool MainWindow::CreatePages() {
+    m_pages.push_back(std::make_unique<DashboardPage>());
+    m_pages.push_back(std::make_unique<EmployeesPage>());
+    m_pages.push_back(std::make_unique<AttendancePage>());
+    m_pages.push_back(std::make_unique<SettingsPage>());
+    m_pages.push_back(std::make_unique<PayrollPage>());
+    m_pages.push_back(std::make_unique<ComplaintsPage>());
+    m_pages.push_back(std::make_unique<ReportsPage>());
+    if (m_pages.size() != static_cast<std::size_t>(NavPage::Count)) {
+        return false;
+    }
+
+    for (std::unique_ptr<PageBase>& page : m_pages) {
+        if (!page->Create(m_hwnd, m_instance, m_db, m_currentRole, m_dpi)) {
+            return false;
+        }
+        page->SetVisible(false);
+    }
     return true;
 }
 
@@ -326,8 +279,6 @@ void MainWindow::OnDpiChanged(UINT newDpi, const RECT* suggested) {
     if (newDpi != 0) {
         m_dpi = newDpi;
     }
-
-    // 采用系统建议的窗口矩形（已按新 DPI 换算）
     if (suggested != nullptr) {
         SetWindowPos(m_hwnd, nullptr,
                      suggested->left, suggested->top,
@@ -335,12 +286,9 @@ void MainWindow::OnDpiChanged(UINT newDpi, const RECT* suggested) {
                      suggested->bottom - suggested->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
     }
-
-    // 按新 DPI 重建字体；失败时保留旧字体，避免控件引用已释放的字体句柄
     if (CreateFonts()) {
         ApplyFonts();
     }
-
     Layout();
     InvalidateRect(m_hwnd, nullptr, TRUE);
 }
@@ -359,7 +307,7 @@ void MainWindow::OnCommand(int id, int notifyCode) {
     case IDC_ROLE_COMBO:
         if (notifyCode == CBN_SELCHANGE) {
             SyncRoleFromCombo();
-            RefreshPageText();
+            ApplyRoleToPages();
             UpdateStatusBar();
         }
         break;
@@ -370,9 +318,7 @@ void MainWindow::OnCommand(int id, int notifyCode) {
 }
 
 LRESULT MainWindow::OnCtlColorStatic(HDC hdc, HWND control) {
-    const bool whiteBackground = (control == m_headerTitle) || (control == m_roleLabel) ||
-                                 (control == m_pageText) || (control == m_pagePanel);
-    if (whiteBackground && m_whiteBrush != nullptr) {
+    if ((control == m_headerTitle || control == m_roleLabel) && m_whiteBrush != nullptr) {
         SetBkColor(hdc, kWhiteColor);
         SetTextColor(hdc, kTextColor);
         return reinterpret_cast<LRESULT>(m_whiteBrush);
@@ -381,7 +327,6 @@ LRESULT MainWindow::OnCtlColorStatic(HDC hdc, HWND control) {
 }
 
 void MainWindow::OnPaint(HDC hdc) const noexcept {
-    // 顶部工具条区域铺白底，并在底边绘制 1 像素分隔线
     if (m_whiteBrush != nullptr && m_headerRect.right > m_headerRect.left &&
         m_headerRect.bottom > m_headerRect.top) {
         FillRect(hdc, &m_headerRect, m_whiteBrush);
@@ -398,7 +343,6 @@ void MainWindow::Layout() {
     if (m_hwnd == nullptr) {
         return;
     }
-
     RECT client{};
     if (GetClientRect(m_hwnd, &client) == FALSE) {
         return;
@@ -411,7 +355,6 @@ void MainWindow::Layout() {
 
     const UINT dpi = (m_dpi != 0) ? m_dpi : win32::GetSystemDpi();
 
-    // 状态栏：交给公共控件自行定位到父窗口底部并确定高度
     int contentBottom = clientHeight;
     if (m_status != nullptr) {
         SendMessageW(m_status, WM_SIZE, 0, 0);
@@ -424,18 +367,15 @@ void MainWindow::Layout() {
         }
     }
 
-    // 顶部工具条
     const int headerHeight = win32::ScaleDip(kHeaderHeightDip, dpi);
     m_headerRect = RECT{0, 0, clientWidth, headerHeight};
 
     if (m_headerTitle != nullptr) {
         MoveWindow(m_headerTitle,
                    win32::ScaleDip(kHeaderPaddingDip, dpi), 0,
-                   win32::ScaleDip(kHeaderTitleWidthDip, dpi), headerHeight,
-                   TRUE);
+                   win32::ScaleDip(kHeaderTitleWidthDip, dpi), headerHeight, TRUE);
     }
 
-    // 角色下拉框 + 标签：靠右排列并垂直居中
     const int headerPadding = win32::ScaleDip(kHeaderPaddingDip, dpi);
     const int comboWidth = win32::ScaleDip(kRoleComboWidthDip, dpi);
     int comboLeft = clientWidth - headerPadding - comboWidth;
@@ -457,7 +397,6 @@ void MainWindow::Layout() {
         MoveWindow(m_roleLabel, labelLeft, 0, labelWidth, headerHeight, TRUE);
     }
 
-    // 内容区：左侧导航 + 右侧页面容器
     const int margin = win32::ScaleDip(kOuterMarginDip, dpi);
     const int contentTop = headerHeight + win32::ScaleDip(kContentTopGapDip, dpi);
     int contentBottomEdge = contentBottom - margin;
@@ -476,20 +415,13 @@ void MainWindow::Layout() {
     if (pageRight < pageLeft) {
         pageRight = pageLeft;
     }
-    const int pageWidth = pageRight - pageLeft;
-
-    if (m_pagePanel != nullptr) {
-        MoveWindow(m_pagePanel, pageLeft, contentTop, pageWidth, contentHeight, TRUE);
-    }
-    if (m_pageText != nullptr) {
-        const int padding = win32::ScaleDip(kPagePaddingDip, dpi);
-        const int textWidth = (pageWidth - 2 * padding > 0) ? (pageWidth - 2 * padding) : 0;
-        const int textHeight = (contentHeight - 2 * padding > 0) ? (contentHeight - 2 * padding) : 0;
-        MoveWindow(m_pageText, pageLeft + padding, contentTop + padding,
-                   textWidth, textHeight, TRUE);
+    const RECT pageRect{pageLeft, contentTop, pageRight, contentBottomEdge};
+    for (std::unique_ptr<PageBase>& page : m_pages) {
+        if (page) {
+            page->SetRect(pageRect);
+        }
     }
 
-    // 顶栏白底与分隔线随宽度变化，重绘该区域（子控件区域由 WS_CLIPCHILDREN 排除）
     InvalidateRect(m_hwnd, &m_headerRect, FALSE);
 }
 
@@ -505,7 +437,6 @@ bool MainWindow::CreateFonts() {
         }
         return false;
     }
-
     DestroyFonts();
     m_uiFont = uiFont;
     m_titleFont = titleFont;
@@ -528,22 +459,36 @@ void MainWindow::ApplyFonts() {
     win32::SetControlFont(m_roleLabel, m_uiFont);
     win32::SetControlFont(m_roleCombo, m_uiFont);
     win32::SetControlFont(m_nav, m_uiFont);
-    win32::SetControlFont(m_pagePanel, m_uiFont);
-    win32::SetControlFont(m_pageText, m_uiFont);
     win32::SetControlFont(m_status, m_uiFont);
 }
 
 void MainWindow::SelectPage(int index) {
-    if (index < 0 || index >= static_cast<int>(NavPage::Count)) {
+    if (index < 0 || index >= static_cast<int>(m_pages.size())) {
         return;
     }
-
-    m_currentPage = static_cast<NavPage>(index);
+    if (m_currentPageIndex >= 0 && m_currentPageIndex < static_cast<int>(m_pages.size()) &&
+        m_currentPageIndex != index) {
+        m_pages[static_cast<std::size_t>(m_currentPageIndex)]->SetVisible(false);
+    }
+    m_currentPageIndex = index;
     if (SendMessageW(m_nav, LB_GETCURSEL, 0, 0) != static_cast<LRESULT>(index)) {
         SendMessageW(m_nav, LB_SETCURSEL, static_cast<WPARAM>(index), 0);
     }
-    RefreshPageText();
+    PageBase& page = *m_pages[static_cast<std::size_t>(index)];
+    page.SetVisible(true);
+    page.RefreshPage();
     UpdateStatusBar();
+}
+
+void MainWindow::ApplyRoleToPages() {
+    for (std::unique_ptr<PageBase>& page : m_pages) {
+        if (page) {
+            page->SetRole(m_currentRole);
+        }
+    }
+    if (m_currentPageIndex >= 0 && m_currentPageIndex < static_cast<int>(m_pages.size())) {
+        m_pages[static_cast<std::size_t>(m_currentPageIndex)]->RefreshPage();
+    }
 }
 
 void MainWindow::SyncRoleFromCombo() {
@@ -553,22 +498,16 @@ void MainWindow::SyncRoleFromCombo() {
     }
 }
 
-void MainWindow::RefreshPageText() {
-    if (m_pageText == nullptr) {
-        return;
-    }
-    const std::wstring text = BuildPageText(m_currentPage, m_currentRole);
-    SetWindowTextW(m_pageText, text.c_str());
-}
-
 void MainWindow::UpdateStatusBar() {
     if (m_status == nullptr) {
         return;
     }
     std::wstring text = L"就绪  |  当前角色：";
-    text += RoleName(m_currentRole);
+    text += RoleDisplayName(m_currentRole);
     text += L"  |  当前页面：";
-    text += PageAt(m_currentPage).title;
+    if (m_currentPageIndex >= 0 && m_currentPageIndex < static_cast<int>(std::size(kPageTitles))) {
+        text += kPageTitles[m_currentPageIndex];
+    }
     SendMessageW(m_status, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(text.c_str()));
 }
 

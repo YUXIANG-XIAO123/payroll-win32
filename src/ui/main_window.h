@@ -1,55 +1,33 @@
+// PayrollWin32 · 主窗口框架（顶栏 + 左侧导航 + 页面容器 + 底部状态栏）
 #pragma once
 
-// PayrollWin32 · 主窗口框架（M1 界面骨架）
-//
-// 结构：
-//   顶部工具条区域：标题「员工薪酬管理系统」 + 角色下拉（管理员 / 录入员 / 员工，占位）
-//   左侧导航 ListBox：仪表盘 / 员工档案 / 考勤管理 / 薪酬设置 / 月度结算 / 投诉管理 / 报表
-//   右侧页面容器：白色面板 + 占位文字 STATIC（切页时更新文字，M3 起替换为独立页面子窗口）
-//   底部状态栏：msctls_statusbar32，显示就绪状态、当前角色与当前页面
-//
-// 布局全部在 WM_SIZE / WM_DPICHANGED 时按客户区尺寸与 DPI 重新计算，不使用固定像素。
+#include <windows.h>
 
+#include <memory>
+#include <vector>
+
+#include "data/database.h"
+#include "ui_types.h"
 #include "win32_util.h"
 
 namespace payroll::ui {
 
-// 左侧导航页面索引，与 ListBox 项顺序、kPages 描述表一一对应。
-enum class NavPage : int {
-    Dashboard = 0,
-    Employees,
-    Attendance,
-    SalarySettings,
-    MonthlySettlement,
-    Complaints,
-    Reports,
-    Count,
-};
-
-// 角色，与角色下拉框项顺序、kRoleNames 名称表一一对应。
-enum class UserRole : int {
-    Admin = 0,
-    Clerk,
-    Employee,
-    Count,
-};
+class PageBase;
 
 class MainWindow final {
 public:
-    MainWindow() noexcept = default;
+    explicit MainWindow(data::Database& db) noexcept;
     ~MainWindow() noexcept;
 
     MainWindow(const MainWindow&) = delete;
     MainWindow& operator=(const MainWindow&) = delete;
 
-    // 注册窗口类（PayrollMainWindow）并创建、显示主窗口。失败返回 false。
+    // 注册窗口类并创建、显示主窗口。失败返回 false。
     bool Create(HINSTANCE instance, int showCmd);
-
     HWND Handle() const noexcept { return m_hwnd; }
 
 private:
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
-
     LRESULT WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 
     bool OnCreate();
@@ -63,10 +41,13 @@ private:
     void DestroyFonts() noexcept;
     void ApplyFonts();
 
+    bool CreatePages();
     void SelectPage(int index);
+    void ApplyRoleToPages();
     void SyncRoleFromCombo();
-    void RefreshPageText();
     void UpdateStatusBar();
+
+    data::Database& m_db;
 
     HWND m_hwnd = nullptr;
     HINSTANCE m_instance = nullptr;
@@ -76,8 +57,6 @@ private:
     HWND m_roleLabel = nullptr;
     HWND m_roleCombo = nullptr;
     HWND m_nav = nullptr;
-    HWND m_pagePanel = nullptr;
-    HWND m_pageText = nullptr;
     HWND m_status = nullptr;
 
     HFONT m_uiFont = nullptr;
@@ -86,7 +65,8 @@ private:
     HBRUSH m_lineBrush = nullptr;
 
     RECT m_headerRect{};
-    NavPage m_currentPage = NavPage::Dashboard;
+    std::vector<std::unique_ptr<PageBase>> m_pages;
+    int m_currentPageIndex = 0;
     UserRole m_currentRole = UserRole::Admin;
 };
 

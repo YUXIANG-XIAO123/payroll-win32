@@ -63,7 +63,7 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <GenerateManifest>false</GenerateManifest>
-      <AdditionalDependencies>comctl32.lib;gdi32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>comctl32.lib;gdi32.lib;user32.lib;winsqlite3.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <ResourceCompile>
       <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -90,7 +90,7 @@
       <GenerateManifest>false</GenerateManifest>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>comctl32.lib;gdi32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>comctl32.lib;gdi32.lib;user32.lib;winsqlite3.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <ResourceCompile>
       <AdditionalIncludeDirectories>$(ProjectDir)res;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -99,12 +99,31 @@
   <ItemGroup>
     <ClCompile Include="src\ui\main.cpp" />
     <ClCompile Include="src\ui\main_window.cpp" />
+    <ClCompile Include="src\ui\page_base.cpp" />
+    <ClCompile Include="src\ui\ui_common.cpp" />
     <ClCompile Include="src\ui\win32_util.cpp" />
+    <ClCompile Include="src\ui\pages\dashboard_page.cpp" />
+    <ClCompile Include="src\ui\pages\employees_page.cpp" />
+    <ClCompile Include="src\ui\pages\attendance_page.cpp" />
+    <ClCompile Include="src\ui\pages\settings_page.cpp" />
+    <ClCompile Include="src\ui\pages\payroll_page.cpp" />
+    <ClCompile Include="src\ui\pages\complaints_page.cpp" />
+    <ClCompile Include="src\ui\pages\reports_page.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\ui\main_window.h" />
+    <ClInclude Include="src\ui\page_base.h" />
     <ClInclude Include="src\ui\resource.h" />
+    <ClInclude Include="src\ui\ui_common.h" />
+    <ClInclude Include="src\ui\ui_types.h" />
     <ClInclude Include="src\ui\win32_util.h" />
+    <ClInclude Include="src\ui\pages\dashboard_page.h" />
+    <ClInclude Include="src\ui\pages\employees_page.h" />
+    <ClInclude Include="src\ui\pages\attendance_page.h" />
+    <ClInclude Include="src\ui\pages\settings_page.h" />
+    <ClInclude Include="src\ui\pages\payroll_page.h" />
+    <ClInclude Include="src\ui\pages\complaints_page.h" />
+    <ClInclude Include="src\ui\pages\reports_page.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="res\app.rc" />
