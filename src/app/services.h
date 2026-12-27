@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/model.h"
+#include "core/salary_rules.h"
 #include "data/database.h"
 #include "data/repositories.h"
 

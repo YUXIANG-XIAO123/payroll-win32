@@ -937,10 +937,10 @@ void runBackupSection(TempDb& temp) {
             attFilter.period = u8"2026-01";
             std::string srcAttErr;
             std::string dstAttErr;
-            const std::size_t srcAtt = srcAtt.list(attFilter, srcAttErr).size();
-            const std::size_t dstAtt = dstAtt.list(attFilter, dstAttErr).size();
-            check(srcAtt == 3 && dstAtt == srcAtt && dstAttErr.empty(), u8"备份: 备份库 2026-01 考勤记录数量一致",
-                  dstAttErr);
+            const std::size_t srcAttCount = srcAtt.list(attFilter, srcAttErr).size();
+            const std::size_t dstAttCount = dstAtt.list(attFilter, dstAttErr).size();
+            check(srcAttCount == 3 && dstAttCount == srcAttCount && dstAttErr.empty(),
+                  u8"备份: 备份库 2026-01 考勤记录数量一致", dstAttErr);
 
             data::SettingsRepository dstSettings(restored);
             std::string setErr;
