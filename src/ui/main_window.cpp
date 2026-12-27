@@ -10,6 +10,7 @@
 #include "pages/payroll_page.h"
 #include "pages/reports_page.h"
 #include "pages/settings_page.h"
+#include "pages/system_page.h"
 #include "resource.h"
 
 #include <commctrl.h>
@@ -58,6 +59,7 @@ constexpr const wchar_t* kPageTitles[] = {
     L"月度结算",
     L"投诉管理",
     L"报表",
+    L"系统管理",
 };
 static_assert(std::size(kPageTitles) == static_cast<std::size_t>(NavPage::Count),
               "kPageTitles 必须与 NavPage 枚举一一对应");
@@ -282,6 +284,7 @@ void MainWindow::BuildPagePlan() {
         addPage(NavPage::MonthlySettlement);
         addPage(NavPage::Complaints);
         addPage(NavPage::Reports);
+        addPage(NavPage::System);
     } else if (m_currentRole == UserRole::Clerk) {
         addPage(NavPage::Dashboard);
         addPage(NavPage::Employees);
@@ -319,6 +322,9 @@ bool MainWindow::CreatePage(NavPage page) {
         break;
     case NavPage::Reports:
         instance = std::make_unique<ReportsPage>();
+        break;
+    case NavPage::System:
+        instance = std::make_unique<SystemPage>();
         break;
     default:
         return false;

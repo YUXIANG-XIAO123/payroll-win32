@@ -14,6 +14,7 @@ enum class NavPage : int {
     MonthlySettlement,
     Complaints,
     Reports,
+    System,
     Count,
 };
 

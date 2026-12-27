@@ -114,6 +114,7 @@
     <ClCompile Include="src\ui\pages\payroll_page.cpp" />
     <ClCompile Include="src\ui\pages\complaints_page.cpp" />
     <ClCompile Include="src\ui\pages\reports_page.cpp" />
+    <ClCompile Include="src\ui\pages\system_page.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\money.h" />
@@ -137,6 +138,7 @@
     <ClInclude Include="src\ui\pages\payroll_page.h" />
     <ClInclude Include="src\ui\pages\complaints_page.h" />
     <ClInclude Include="src\ui\pages\reports_page.h" />
+    <ClInclude Include="src\ui\pages\system_page.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="res\app.rc" />
