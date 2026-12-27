@@ -58,3 +58,12 @@
 - 125% / 150% DPI 人工抽测
 - 界面点验：覆盖确认弹窗、投诉提交/处理、CSV 另存对话框、手动备份对话框
 - 旧版 txt 数据导入做成界面按钮（当前脚本可用）
+
+## 5. Release 构建验证（2026-12-27）
+
+- `Release | x64` 生成成功：`build\x64\Release\PayrollWin32.exe`（496,640 字节，版本 1.0.0.0）
+- Release 版测试可执行文件运行通过：
+  - `PayrollCoreTests.exe`：289 checks / 0 failures
+  - `PayrollM2Tests.exe`：data PASS、app 552 checks / 0 failures
+- 发布压缩包：`build\release\PayrollWin32-v1.0.0-win64.zip`（含 exe、README、LICENSE、CHANGELOG）
+- 待办：在 GitHub 上创建 v1.0.0 Release 并上传压缩包 / exe；自定义应用图标未做

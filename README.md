@@ -89,7 +89,9 @@ third_party/     第三方说明（当前未引入第三方源码）
 - [x] M2 SQLite 数据层 + 服务层（552 项集成检查通过）
 - [x] M3 登录、业务页面、角色可见性、员工账号
 - [x] M4 报表（汇总/图表/CSV 导出）与系统管理（备份/审计）
-- [ ] M5 Release 构建、v1.0.0 标签与 GitHub Release（文档已准备）
+- [x] M5 Release | x64 构建与测试通过（289 + 552 项检查 0 失败），发布包 `build\release\PayrollWin32-v1.0.0-win64.zip`
+- [x] v1.0.0 标签
+- [ ] GitHub Release 页面与附件上传（需要 gh 登录或网页操作）
 
 ## 已知限制
 
