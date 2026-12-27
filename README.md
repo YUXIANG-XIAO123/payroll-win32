@@ -10,7 +10,7 @@
 - 月度结算：基本工资、迟到早退扣款、加班费、12 月年度奖励
 - 投诉：员工提交，管理员查看和处理
 - 报表：月度汇总、员工薪资柱状图、CSV 导出
-- 其他：SQLite 单文件数据库、结算前自动备份、操作日志
+- 其他：SQLite（用 Windows 自带的 winsqlite3）单文件数据库、结算前自动备份、操作日志
 
 ## 环境
 
@@ -24,7 +24,12 @@
 2. 选择 `Debug | x64`
 3. 生成解决方案（Ctrl+Shift+B），然后按 Ctrl+F5 运行 `PayrollWin32`
 
-单元测试工程是 `PayrollCoreTests`，同样选 `Debug | x64` 生成后直接运行 `build\x64\Debug\PayrollCoreTests.exe`。
+测试工程有两个：
+
+- `PayrollCoreTests`：核心薪酬规则单测（289 项检查）
+- `PayrollM2Tests`：数据层 + 服务层集成测试（M2）
+
+生成后可直接运行 `build\x64\Debug\PayrollCoreTests.exe` 和 `build\x64\Debug\PayrollM2Tests.exe`。
 
 当前界面还是 M1 的骨架：左边导航可以切页，右边是占位说明，业务页面后面接着做。编译输出在 `build\x64\Debug\` 下。
 
@@ -58,7 +63,8 @@ third_party/  第三方源码
 - [x] 需求、表结构、架构文档
 - [x] 核心薪酬规则 + 单元测试（289 条检查全部通过）
 - [x] 主窗口骨架编译通过并运行（导航、角色下拉、状态栏、DPI 清单）
-- [ ] 数据层与业务服务
+- [x] SQLite 数据层 + 服务层代码
+- [ ] M2 数据层 / 服务层测试通过
 - [ ] 各业务页面
 - [ ] 图表、CSV 导出、备份
 - [ ] 验收与发布

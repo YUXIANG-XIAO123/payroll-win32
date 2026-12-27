@@ -38,7 +38,7 @@ out/
 *.db-wal
 *.db-shm
 backup/
-data/
+/data/
 *.bak
 *.bak-*
 

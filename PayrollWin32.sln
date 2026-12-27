@@ -6,6 +6,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "PayrollWin32", "PayrollWin3
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "PayrollCoreTests", "PayrollCoreTests.vcxproj", "{C5600AD1-A464-449E-B03A-B09D6F1D991F}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "PayrollM2Tests", "PayrollM2Tests.vcxproj", "{8515AB5B-75A0-43D2-B688-ED66B1A407FE}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -20,6 +22,10 @@ Global
 		{C5600AD1-A464-449E-B03A-B09D6F1D991F}.Debug|x64.Build.0 = Debug|x64
 		{C5600AD1-A464-449E-B03A-B09D6F1D991F}.Release|x64.ActiveCfg = Release|x64
 		{C5600AD1-A464-449E-B03A-B09D6F1D991F}.Release|x64.Build.0 = Release|x64
+		{8515AB5B-75A0-43D2-B688-ED66B1A407FE}.Debug|x64.ActiveCfg = Debug|x64
+		{8515AB5B-75A0-43D2-B688-ED66B1A407FE}.Debug|x64.Build.0 = Debug|x64
+		{8515AB5B-75A0-43D2-B688-ED66B1A407FE}.Release|x64.ActiveCfg = Release|x64
+		{8515AB5B-75A0-43D2-B688-ED66B1A407FE}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
