@@ -152,13 +152,14 @@ void runSchemaSection(TempDb& temp) {
     data::Database& db = temp.db();
     std::string err;
 
-    check(scalarInt(db, "PRAGMA user_version") == 1, u8"初始化: user_version = 1");
+    check(scalarInt(db, "PRAGMA user_version") == 2, u8"初始化: user_version = 2");
     check(scalarInt(db, "PRAGMA foreign_keys") == 1, u8"初始化: 外键约束已开启");
     check(scalarInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN "
-                        "('salary_levels','bonus_levels','employees','attendance','complaints','payroll','audit_log')") == 7,
-          u8"初始化: 7 张业务表全部创建");
+                        "('salary_levels','bonus_levels','employees','attendance','complaints','payroll','audit_log','users')") == 8,
+          u8"初始化: 8 张业务表全部创建（含 users）");
     check(scalarInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'") == 8,
-          u8"初始化: 8 个索引全部创建");
+          u8"初始化: 8 个索引全部创建（users 不新增索引）");
+    check(scalarInt(db, "SELECT COUNT(*) FROM users") == 0, u8"初始化: users 表初始为空（默认账号由 AuthService 创建）");
 
     data::SettingsRepository settings(db);
 
@@ -207,7 +208,7 @@ void runSchemaSection(TempDb& temp) {
     check(reopened, u8"初始化: 重新打开同一数据库文件", reopenErr);
     if (reopened) {
         std::string initErr;
-        check(db.initialize(initErr) && initErr.empty(), u8"初始化: 重开后 initialize 直接成功（版本已是 1）", initErr);
+        check(db.initialize(initErr) && initErr.empty(), u8"初始化: 重开后 initialize 直接成功（版本已是 2）", initErr);
         std::string queryErr;
         const std::vector<core::SalaryLevel> levelsAgain = settings.listSalaryLevels(queryErr);
         const std::vector<core::BonusLevel> bonusesAgain = settings.listBonusLevels(queryErr);
@@ -913,7 +914,7 @@ void runBackupSection(TempDb& temp) {
             check(restored.integrityCheck(checkErr) && checkErr.empty(), u8"备份: 备份库 integrityCheck 通过", checkErr);
 
             std::string initErr;
-            check(restored.initialize(initErr) && initErr.empty(), u8"备份: 备份库 initialize 识别为 v1 直接成功", initErr);
+            check(restored.initialize(initErr) && initErr.empty(), u8"备份: 备份库 initialize 识别为 v2 直接成功", initErr);
 
             data::EmployeeRepository srcEmp(db);
             data::EmployeeRepository dstEmp(restored);
@@ -1008,11 +1009,11 @@ void runGuardSection() {
     check(futureCreated, u8"保护: 创建未初始化的临时库（未来版本用）", createErr);
     if (futureCreated) {
         std::string execErr;
-        const bool versionSet = future.db().exec("PRAGMA user_version = 2", execErr);
-        check(versionSet && execErr.empty(), u8"保护: 设置 user_version=2 模拟更高版本数据库", execErr);
+        const bool versionSet = future.db().exec("PRAGMA user_version = 3", execErr);
+        check(versionSet && execErr.empty(), u8"保护: 设置 user_version=3 模拟高于程序支持的数据库版本", execErr);
         std::string initErr;
         check(!future.db().initialize(initErr) && contains(initErr, u8"高于"),
-              u8"保护: 高版本数据库 initialize 拒绝并提示版本高于程序", initErr);
+              u8"保护: 高版本数据库（v3）initialize 拒绝并提示版本高于程序", initErr);
         std::string queryErr;
         data::SettingsRepository futureSettings(future.db());
         check(futureSettings.listSalaryLevels(queryErr).empty() && !queryErr.empty(),
@@ -1034,11 +1035,112 @@ void runGuardSection() {
               u8"保护: exec 失败写入中文错误并回传 SQLite 信息", execErr);
         check(fresh.db().exec("SELECT 1", execErr) && execErr.empty(), u8"保护: exec 成功后清空错误", execErr);
         check(scalarInt(fresh.db(), "SELECT COUNT(*) FROM salary_levels") == 10 &&
-                  scalarInt(fresh.db(), "PRAGMA user_version") == 1,
-              u8"保护: 全新库初始化后含默认 10 条薪酬等级且版本为 1");
+                  scalarInt(fresh.db(), "PRAGMA user_version") == 2,
+              u8"保护: 全新库初始化后含默认 10 条薪酬等级且版本为 2");
         std::string checkErr;
         check(fresh.db().integrityCheck(checkErr) && checkErr.empty(), u8"保护: 全新库 integrityCheck 通过", checkErr);
     }
+}
+
+// ---------------------------------------------------------------- v1 → v2 自动迁移
+
+void runMigrationSection() {
+    TempDb legacy;
+    std::string createErr;
+    const bool created = legacy.createRaw(u8"migrate_v1", createErr);
+    check(created, u8"迁移: 创建 v1 临时库（仅打开、不初始化）", createErr);
+    if (!created) {
+        return;
+    }
+    data::Database& db = legacy.db();
+
+    // 手工构造旧版 v1 结构（v1 没有 users 表）并写入一条业务数据
+    const char* v1Schema =
+        "BEGIN;"
+        "CREATE TABLE employees ("
+        "  id TEXT PRIMARY KEY, id_card TEXT NOT NULL UNIQUE, name TEXT NOT NULL,"
+        "  gender TEXT NOT NULL CHECK (gender IN ('男', '女', '其他')),"
+        "  position_level INTEGER NOT NULL,"
+        "  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),"
+        "  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+        "  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        ");"
+        "CREATE TABLE audit_log ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+        "  actor_role TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT ''"
+        ");"
+        "INSERT INTO employees(id, id_card, name, gender, position_level) "
+        "VALUES('E001', 'TEST-ID-0001', '测试甲', '男', 1);"
+        "PRAGMA user_version = 1;"
+        "COMMIT;";
+    std::string setupErr;
+    const bool setupOk = db.exec(v1Schema, setupErr);
+    check(setupOk && setupErr.empty(), u8"迁移: 构造 v1 结构（无 users 表，user_version=1）", setupErr);
+    if (!setupOk) {
+        return;
+    }
+    check(scalarInt(db, "PRAGMA user_version") == 1 &&
+              scalarInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'users'") == 0,
+          u8"迁移: 迁移前版本为 v1 且不存在 users 表");
+
+    std::string initErr;
+    const bool upgraded = db.initialize(initErr);
+    check(upgraded && initErr.empty(), u8"迁移: v1 库 initialize 自动升级到 v2 成功", initErr);
+    check(scalarInt(db, "PRAGMA user_version") == 2, u8"迁移: 升级后 user_version = 2");
+    check(scalarInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'users'") == 1,
+          u8"迁移: 升级后 users 表已创建");
+    check(scalarInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'") == 0,
+          u8"迁移: v1→v2 迁移不新增 idx_ 索引");
+
+    // 既有业务数据保留
+    data::EmployeeRepository employees(db);
+    std::string findErr;
+    const std::optional<core::Employee> kept = employees.findById(u8"E001", findErr);
+    check(kept.has_value() && kept->name == u8"测试甲" && findErr.empty(), u8"迁移: 升级后原有员工数据保留", findErr);
+
+    // 升级后的新表可用：插入、查询、重复主键、外键
+    data::UserRepository users(db);
+    core::UserAccount account;
+    account.username = u8"admin";
+    account.password_hash = std::string(64, 'a');
+    account.salt = std::string(32, 'b');
+    account.role = u8"admin";
+    account.display_name = u8"系统管理员";
+    account.employee_id = u8"E001";  // 绑定已有员工，验证外键
+    account.active = true;
+    std::string userErr;
+    check(users.insert(account, userErr) && userErr.empty(), u8"迁移: 升级后 users 表可插入账号（关联已有员工）", userErr);
+
+    std::string findUserErr;
+    const std::optional<core::UserAccount> found = users.findByUsername(u8"admin", findUserErr);
+    const bool foundOk = found.has_value() && findUserErr.empty() && found->username == u8"admin" &&
+                         found->password_hash == std::string(64, 'a') && found->salt == std::string(32, 'b') &&
+                         found->role == u8"admin" && found->display_name == u8"系统管理员" &&
+                         found->employee_id == u8"E001" && found->active && !found->created_at.empty() &&
+                         !found->updated_at.empty();
+    check(foundOk, u8"迁移: 升级后 findByUsername 读回账号全部字段（含中文显示名）", findUserErr);
+
+    bool ok = users.insert(account, userErr);
+    check(!ok && contains(userErr, u8"账号已存在"), u8"迁移: users 重复账号被主键拒绝并提示账号已存在", userErr);
+
+    core::UserAccount badRole = account;
+    badRole.username = u8"badrole";
+    badRole.role = u8"boss";
+    badRole.employee_id.clear();
+    ok = users.insert(badRole, userErr);
+    check(!ok && contains(userErr, u8"角色"), u8"迁移: users 非法角色被 CHECK 拒绝", userErr);
+
+    core::UserAccount badEmployee = account;
+    badEmployee.username = u8"ghost";
+    badEmployee.employee_id = u8"E999";
+    ok = users.insert(badEmployee, userErr);
+    check(!ok && contains(userErr, u8"不存在"), u8"迁移: users 绑定不存在的工号被外键拒绝", userErr);
+
+    // 再次 initialize：已是 v2 直接成功，不重复迁移
+    std::string againErr;
+    check(db.initialize(againErr) && againErr.empty(), u8"迁移: 升级后再次 initialize 直接成功（幂等）", againErr);
+    check(scalarInt(db, "SELECT COUNT(*) FROM users") == 1, u8"迁移: 重复 initialize 不影响已有账号数据");
 }
 
 }  // namespace
@@ -1064,6 +1166,7 @@ int runDataTests() {
         runBackupSection(mainDb);
     }
     runGuardSection();
+    runMigrationSection();
 
     printTotals();
     return g_failed;

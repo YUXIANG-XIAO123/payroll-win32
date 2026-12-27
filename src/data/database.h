@@ -40,7 +40,7 @@ public:
     bool backupTo(const std::string& destinationPath, std::string& error);
 
     // 初始化/迁移：设置 PRAGMA、按 user_version 建表、写入默认字典数据。
-    // 新建数据库（user_version=0）会执行 docs/02-database.md 对应的 v1 结构。
+    // 新建数据库（user_version=0）会执行 docs/02-database.md 对应的 v2 结构；v1 数据库会自动迁移到 v2。
     bool initialize(std::string& error);
 
     // PRAGMA integrity_check；正常返回 true，异常返回 false 并写入 error。

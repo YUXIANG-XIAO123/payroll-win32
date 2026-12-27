@@ -139,4 +139,17 @@ struct Complaint {
     bool is_solved = false;      // 未解决 false / 已解决 true
 };
 
+// 系统账号（users）：登录界面与角色身份切换的依据
+struct UserAccount {
+    std::string username;      // 登录账号（主键）
+    std::string password_hash; // SHA-256(salt + ":" + password) 的十六进制小写
+    std::string salt;          // 16 字节随机盐的十六进制小写（32 字符）
+    std::string role;          // "admin" / "clerk" / "employee"
+    std::string display_name;  // 显示名称
+    std::string employee_id;   // 员工角色可关联工号，空串表示未绑定
+    bool active = true;
+    std::string created_at;
+    std::string updated_at;
+};
+
 } // namespace payroll::core

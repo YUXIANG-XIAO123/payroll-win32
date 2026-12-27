@@ -15,7 +15,11 @@
 #include <utility>
 #include <vector>
 
+#include <winsqlite/winsqlite3.h>
+
 #include "../src/app/services.h"
+
+#pragma comment(lib, "winsqlite3.lib")
 
 using namespace payroll::app;
 using namespace payroll::core;
@@ -1433,6 +1437,240 @@ void testReportService() {
                   "逗号/引号字段按 CSV 规则转义");
 }
 
+// ---------------------------------------------------------------------------
+// 9. AuthService 登录与账号（加盐 SHA-256）
+// ---------------------------------------------------------------------------
+
+// 直接对底层连接执行只读标量查询（核对 users 表计数/存储格式，本文件不引入 bcrypt）
+long long scalarInt(Database& db, const std::string& sql) {
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db.handle(), sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return -1;
+    }
+    long long value = -1;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        value = sqlite3_column_int64(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return value;
+}
+
+std::string scalarText(Database& db, const std::string& sql) {
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db.handle(), sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return std::string();
+    }
+    std::string value;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char* text = sqlite3_column_text(stmt, 0);
+        if (text != nullptr) {
+            value.assign(reinterpret_cast<const char*>(text),
+                         static_cast<std::size_t>(sqlite3_column_bytes(stmt, 0)));
+        }
+    }
+    sqlite3_finalize(stmt);
+    return value;
+}
+
+bool containsText(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+// 是否恰好为 expectedLength 位的十六进制小写字符
+bool isLowerHex(const std::string& text, std::size_t expectedLength) {
+    if (text.size() != expectedLength) {
+        return false;
+    }
+    for (char ch : text) {
+        const bool digit = ch >= '0' && ch <= '9';
+        const bool lower = ch >= 'a' && ch <= 'f';
+        if (!digit && !lower) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void testAuthService() {
+    section("AuthService 登录与账号");
+    TempDb t("auth");
+    if (!t.init()) {
+        check(false, "初始化临时数据库（" + t.error + "）");
+        return;
+    }
+
+    AuthService auth(t.db);
+    UserRepository users(t.db);
+    std::string err;
+
+    // ---- 默认账号：首次创建、重复调用幂等、不覆盖已有密码 ----
+    check(auth.ensureDefaultAccounts(err) && err.empty(), "ensureDefaultAccounts 首次创建默认账号成功");
+    const std::string adminHashFirst = scalarText(t.db, "SELECT password_hash FROM users WHERE username = 'admin'");
+    const std::string adminSaltFirst = scalarText(t.db, "SELECT salt FROM users WHERE username = 'admin'");
+    check(auth.ensureDefaultAccounts(err) && err.empty(), "ensureDefaultAccounts 再次调用成功（幂等）");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users"), 3, "默认账号共 3 个（调用两次不重复插入）");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users WHERE active = 1"), 3, "三个默认账号均为启用状态");
+    check(scalarText(t.db, "SELECT password_hash FROM users WHERE username = 'admin'") == adminHashFirst &&
+              scalarText(t.db, "SELECT salt FROM users WHERE username = 'admin'") == adminSaltFirst,
+          "再次调用 ensureDefaultAccounts 不覆盖已有密码哈希与盐");
+
+    const std::optional<UserAccount> adminRow = users.findByUsername("admin", err);
+    const bool adminRowOk = adminRow.has_value() && err.empty() && adminRow->role == kRoleAdmin &&
+                            adminRow->display_name == "系统管理员" && adminRow->employee_id.empty() &&
+                            adminRow->active && !adminRow->created_at.empty() && !adminRow->updated_at.empty();
+    check(adminRowOk, "admin 账号角色=admin、显示名称=系统管理员、未绑定工号");
+    const std::optional<UserAccount> clerkRow = users.findByUsername("clerk", err);
+    check(clerkRow.has_value() && err.empty() && clerkRow->role == kRoleClerk && clerkRow->display_name == "录入员",
+          "clerk 账号角色=clerk、显示名称=录入员");
+    const std::optional<UserAccount> employeeRow = users.findByUsername("employee", err);
+    check(employeeRow.has_value() && err.empty() && employeeRow->role == kRoleEmployee &&
+              employeeRow->display_name == "普通员工",
+          "employee 账号角色=employee、显示名称=普通员工");
+
+    // ---- 存储格式：不存明文；password_hash 64 位十六进制、salt 32 位十六进制且互不相同 ----
+    const std::string adminHash = scalarText(t.db, "SELECT password_hash FROM users WHERE username = 'admin'");
+    const std::string adminSalt = scalarText(t.db, "SELECT salt FROM users WHERE username = 'admin'");
+    const std::string clerkSalt = scalarText(t.db, "SELECT salt FROM users WHERE username = 'clerk'");
+    const std::string employeeSalt = scalarText(t.db, "SELECT salt FROM users WHERE username = 'employee'");
+    check(isLowerHex(adminHash, 64), "password_hash 为 64 位十六进制小写（SHA-256）");
+    check(isLowerHex(adminSalt, 32), "salt 为 32 位十六进制小写（16 字节随机盐）");
+    check(isLowerHex(clerkSalt, 32) && isLowerHex(employeeSalt, 32) && adminSalt != clerkSalt &&
+              clerkSalt != employeeSalt && adminSalt != employeeSalt,
+          "三个默认账号的随机盐互不相同");
+    check(!containsText(adminHash, "admin123") && !containsText(adminSalt, "admin123"),
+          "admin 的密码哈希/盐中不含明文密码");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users WHERE password_hash IN ('admin123','clerk123','employee123')"),
+             0, "users 表不存在明文密码行");
+
+    // ---- 空账号 / 空密码：失败并给出明确中文提示 ----
+    const LoginResult emptyBoth = auth.login("", "");
+    check(!emptyBoth.ok && containsText(emptyBoth.message, "请输入"), "空账号空密码登录失败并提示请输入");
+    const LoginResult emptyUser = auth.login("", "admin123");
+    check(!emptyUser.ok && containsText(emptyUser.message, "请输入"), "空账号登录失败并提示请输入");
+    const LoginResult emptyPassword = auth.login("admin", "");
+    check(!emptyPassword.ok && containsText(emptyPassword.message, "请输入") &&
+              containsText(emptyPassword.message, "密码"),
+          "空密码登录失败并提示请输入密码");
+
+    // ---- 密码错误 / 账号不存在：统一提示，不泄露账号是否存在 ----
+    const LoginResult wrongPassword = auth.login("admin", "wrong-password");
+    const LoginResult unknownUser = auth.login("no-such-user", "admin123");
+    check(!wrongPassword.ok && !unknownUser.ok, "密码错误与账号不存在均登录失败");
+    checkStr(wrongPassword.message, "账号或密码错误", "密码错误提示为账号或密码错误");
+    checkStr(unknownUser.message, "账号或密码错误", "账号不存在提示为账号或密码错误（与密码错误一致）");
+    const LoginResult wrongPasswordClerk = auth.login("clerk", "admin123");
+    check(!wrongPasswordClerk.ok && wrongPasswordClerk.message == wrongPassword.message,
+          "其他账号输错密码同样失败且提示一致");
+
+    // ---- 三个默认账号登录成功，角色/显示名称由账号决定 ----
+    const LoginResult adminLogin = auth.login("admin", "admin123");
+    check(adminLogin.ok, "admin / admin123 登录成功");
+    checkStr(adminLogin.username, "admin", "登录结果回传用户名 admin");
+    checkStr(adminLogin.role, kRoleAdmin, "admin 登录角色为 admin");
+    checkStr(adminLogin.displayName, "系统管理员", "admin 登录显示名称为系统管理员");
+    check(adminLogin.employeeId.empty(), "admin 登录未绑定工号（空串）");
+
+    const LoginResult clerkLogin = auth.login("clerk", "clerk123");
+    check(clerkLogin.ok, "clerk / clerk123 登录成功");
+    checkStr(clerkLogin.username, "clerk", "登录结果回传用户名 clerk");
+    checkStr(clerkLogin.role, kRoleClerk, "clerk 登录角色为 clerk");
+    checkStr(clerkLogin.displayName, "录入员", "clerk 登录显示名称为录入员");
+
+    const LoginResult employeeLogin = auth.login("employee", "employee123");
+    check(employeeLogin.ok, "employee / employee123 登录成功");
+    checkStr(employeeLogin.username, "employee", "登录结果回传用户名 employee");
+    checkStr(employeeLogin.role, kRoleEmployee, "employee 登录角色为 employee");
+    checkStr(employeeLogin.displayName, "普通员工", "employee 登录显示名称为普通员工");
+
+    // ---- 成功登录写审计 auth.login；失败登录不写审计 ----
+    std::string auditErr;
+    const std::vector<AuditEntry> logs = loadAudit(t.db, auditErr);
+    check(auditErr.empty(), "读取审计日志成功");
+    checkInt(countLogs(logs, "auth.login"), 3, "仅 3 次成功登录写入 auth.login（失败登录不写审计）");
+    const AuditEntry* adminLog = findLog(logs, "auth.login", "admin", kRoleAdmin);
+    check(adminLog != nullptr && !adminLog->at.empty(), "admin 成功登录写入审计（actor_role=admin，detail=admin）");
+    const AuditEntry* clerkLog = findLog(logs, "auth.login", "clerk", kRoleClerk);
+    check(clerkLog != nullptr, "clerk 成功登录写入审计（actor_role=clerk，detail=clerk）");
+    const AuditEntry* employeeLog = findLog(logs, "auth.login", "employee", kRoleEmployee);
+    check(employeeLog != nullptr, "employee 成功登录写入审计（actor_role=employee，detail=employee）");
+
+    // ---- UserRepository：不存在账号 / 重复插入 ----
+    err.clear();
+    check(!users.findByUsername("ghost", err).has_value() && err.empty(),
+          "findByUsername 不存在的账号返回空且 error 为空");
+    err.clear();
+    bool ok = adminRow.has_value() && users.insert(*adminRow, err);
+    check(!ok && containsText(err, "账号已存在"), "UserRepository::insert 重复账号被拒绝并提示账号已存在");
+    if (adminRow.has_value()) {
+        check(adminRow->password_hash == adminHash && adminRow->salt == adminSalt,
+              "默认账号 admin 的密码哈希与盐已正确持久化");
+    }
+
+    // ---- updatePassword：旧密码失效、新密码生效（复用 clerk 的盐+摘要，即把 admin 密码设为 clerk123） ----
+    const std::string clerkHash = scalarText(t.db, "SELECT password_hash FROM users WHERE username = 'clerk'");
+    err.clear();
+    check(users.updatePassword("admin", clerkHash, clerkSalt, err) && err.empty(),
+          "updatePassword 修改 admin 的密码摘要与盐成功");
+    const LoginResult oldAdminPassword = auth.login("admin", "admin123");
+    check(!oldAdminPassword.ok, "改密后旧密码 admin123 登录失败");
+    checkStr(oldAdminPassword.message, "账号或密码错误", "改密后旧密码失败提示账号或密码错误");
+    const LoginResult newAdminPassword = auth.login("admin", "clerk123");
+    check(newAdminPassword.ok, "改密后新密码（clerk123）登录成功");
+    checkStr(newAdminPassword.role, kRoleAdmin, "改密后 admin 角色仍为 admin");
+    checkStr(newAdminPassword.displayName, "系统管理员", "改密后 admin 显示名称不变");
+    err.clear();
+    check(!users.updatePassword("ghost", clerkHash, clerkSalt, err), "updatePassword 对不存在的账号失败");
+    checkContains(err, "账号不存在", "updatePassword 不存在账号提示账号不存在");
+
+    // ensureDefaultAccounts 不覆盖已被修改的密码
+    check(auth.ensureDefaultAccounts(err) && err.empty(), "改密后再次 ensureDefaultAccounts 成功");
+    const LoginResult afterEnsure = auth.login("admin", "admin123");
+    check(!afterEnsure.ok, "ensureDefaultAccounts 不会把已修改的 admin 密码重置为 admin123");
+    const LoginResult changedStillValid = auth.login("admin", "clerk123");
+    check(changedStillValid.ok && changedStillValid.role == kRoleAdmin, "已修改的 admin 新密码仍然有效");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users"), 3, "多次 ensureDefaultAccounts 后账号数仍为 3");
+
+    // ---- setActive：停用后不能登录，恢复启用后可登录 ----
+    err.clear();
+    check(users.setActive("clerk", false, err) && err.empty(), "setActive 停用 clerk 成功");
+    const LoginResult disabledLogin = auth.login("clerk", "clerk123");
+    check(!disabledLogin.ok, "停用账号使用正确密码登录失败");
+    checkContains(disabledLogin.message, "停用", "停用账号登录提示账号已停用");
+    const LoginResult disabledWrongPassword = auth.login("clerk", "wrong-password");
+    check(!disabledWrongPassword.ok && disabledWrongPassword.message == "账号或密码错误",
+          "停用账号输错密码仍提示账号或密码错误（不泄露停用状态）");
+    err.clear();
+    check(users.setActive("clerk", true, err) && err.empty(), "setActive 恢复 clerk 启用成功");
+    const LoginResult enabledLogin = auth.login("clerk", "clerk123");
+    check(enabledLogin.ok && enabledLogin.role == kRoleClerk, "恢复启用后 clerk 登录成功且角色为 clerk");
+    checkInt(scalarInt(t.db, "SELECT active FROM users WHERE username = 'clerk'"), 1, "恢复启用后 clerk active=1");
+    err.clear();
+    check(!users.setActive("ghost", false, err), "setActive 对不存在的账号失败");
+    checkContains(err, "账号不存在", "setActive 不存在账号提示账号不存在");
+
+    // ---- 员工账号绑定工号：登录结果返回 employeeId（复用 employee 的盐/摘要，密码仍为 employee123） ----
+    EmployeeService employees(t.db);
+    checkOk(employees.create(kRoleAdmin, makeEmployee("E001", "张三", "TEST-ID-6001", 2)),
+            "准备员工 E001 用于账号绑定");
+    UserAccount bound;
+    bound.username = "emp_e001";
+    bound.password_hash = scalarText(t.db, "SELECT password_hash FROM users WHERE username = 'employee'");
+    bound.salt = employeeSalt;
+    bound.role = kRoleEmployee;
+    bound.display_name = "张三";
+    bound.employee_id = "E001";
+    bound.active = true;
+    err.clear();
+    check(users.insert(bound, err) && err.empty(), "UserRepository::insert 新增绑定工号的员工账号");
+    const LoginResult boundLogin = auth.login("emp_e001", "employee123");
+    check(boundLogin.ok, "绑定工号的员工账号登录成功");
+    checkStr(boundLogin.username, "emp_e001", "登录结果回传用户名 emp_e001");
+    checkStr(boundLogin.role, kRoleEmployee, "绑定工号账号登录角色为 employee");
+    checkStr(boundLogin.employeeId, "E001", "登录结果返回 employeeId=E001");
+    checkStr(boundLogin.displayName, "张三", "登录结果返回账号显示名称");
+    checkInt(scalarInt(t.db, "SELECT COUNT(*) FROM users"), 4, "新增绑定账号后 users 共 4 个");
+}
+
 } // namespace
 
 int runAppTests() {
@@ -1447,6 +1685,7 @@ int runAppTests() {
         testDecemberBonus();
         testComplaintService();
         testReportService();
+        testAuthService();
     } catch (const std::exception& ex) {
         ++g_failed;
         std::cout << "  [FAIL] 未捕获异常: " << ex.what() << "\n";

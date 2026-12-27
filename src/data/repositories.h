@@ -108,6 +108,20 @@ struct AuditEntry {
     std::string detail;
 };
 
+class UserRepository {
+public:
+    explicit UserRepository(Database& db) noexcept : m_db(db) {}
+
+    std::optional<core::UserAccount> findByUsername(const std::string& username, std::string& error) const;
+    bool insert(const core::UserAccount& user, std::string& error);
+    bool updatePassword(const std::string& username, const std::string& passwordHash,
+                        const std::string& salt, std::string& error);
+    bool setActive(const std::string& username, bool active, std::string& error);
+
+private:
+    Database& m_db;
+};
+
 class AuditRepository {
 public:
     explicit AuditRepository(Database& db) noexcept : m_db(db) {}

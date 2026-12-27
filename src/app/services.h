@@ -35,6 +35,30 @@ struct ServiceResult {
     }
 };
 
+// ---------------- 登录与账号 ----------------
+struct LoginResult {
+    bool ok = false;
+    std::string message;
+    std::string username;
+    std::string role; // admin / clerk / employee
+    std::string displayName;
+    std::string employeeId;
+};
+
+class AuthService {
+public:
+    explicit AuthService(data::Database& db) noexcept : m_db(db) {}
+
+    // 补齐默认账号（仅在账号缺失时插入，不覆盖已有账号的密码）：
+    //   admin / admin123（管理员）、clerk / clerk123（录入员）、employee / employee123（员工）
+    bool ensureDefaultAccounts(std::string& error);
+    // 校验账号、密码与启用状态；成功后写审计 auth.login。
+    LoginResult login(const std::string& username, const std::string& password);
+
+private:
+    data::Database& m_db;
+};
+
 // ---------------- 员工档案 ----------------
 class EmployeeService {
 public:

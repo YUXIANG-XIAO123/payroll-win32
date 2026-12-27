@@ -570,15 +570,33 @@ bool EmployeesPage::OnCommand(int id, int code) {
 
     case kIdBtnNew:
         if (code == BN_CLICKED) {
-            if (IsEditableRole()) {
-                ResetToNew(true);
+            if (!IsEditableRole()) {
+                return true;
             }
+            const bool dirty = !trimText(GetControlTextUtf8(m_editId)).empty() ||
+                               !trimText(GetControlTextUtf8(m_editIdCard)).empty() ||
+                               !trimText(GetControlTextUtf8(m_editName)).empty();
+            if (m_mode == Mode::New && !dirty) {
+                ShowInfo("当前已是新增状态：请在右侧填写员工信息，然后点击「保存」。");
+                SetFocus(m_editId);
+                return true;
+            }
+            if (dirty && !Confirm("当前表单内容尚未保存，确定清空并进入新增员工状态吗？")) {
+                return true;
+            }
+            ResetToNew(true);
             return true;
         }
         break;
 
     case kIdBtnClear:
         if (code == BN_CLICKED) {
+            const bool dirty = !trimText(GetControlTextUtf8(m_editId)).empty() ||
+                               !trimText(GetControlTextUtf8(m_editIdCard)).empty() ||
+                               !trimText(GetControlTextUtf8(m_editName)).empty();
+            if (dirty && !Confirm("确定清空当前表单内容吗？")) {
+                return true;
+            }
             ResetToNew(false);
             return true;
         }
@@ -701,7 +719,8 @@ void EmployeesPage::OnSave() {
         ShowError(result.message.empty() ? "保存员工信息失败" : result.message);
         return;
     }
-    // 保存成功不弹窗：刷新列表并回到新增态（保留当前筛选条件）
+    // 保存成功给出明确反馈，再刷新列表并回到新增态（保留当前筛选条件）
+    ShowInfo(result.message.empty() ? "员工信息已保存" : result.message);
     ReloadList(true);
 }
 

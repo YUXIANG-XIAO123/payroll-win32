@@ -101,6 +101,7 @@
     <ClCompile Include="src\data\database.cpp" />
     <ClCompile Include="src\data\repositories.cpp" />
     <ClCompile Include="src\app\services.cpp" />
+    <ClCompile Include="src\ui\login_window.cpp" />
     <ClCompile Include="src\ui\main.cpp" />
     <ClCompile Include="src\ui\main_window.cpp" />
     <ClCompile Include="src\ui\page_base.cpp" />
@@ -122,6 +123,7 @@
     <ClInclude Include="src\data\repositories.h" />
     <ClInclude Include="src\data\schema_sql.h" />
     <ClInclude Include="src\app\services.h" />
+    <ClInclude Include="src\ui\login_window.h" />
     <ClInclude Include="src\ui\main_window.h" />
     <ClInclude Include="src\ui\page_base.h" />
     <ClInclude Include="src\ui\resource.h" />

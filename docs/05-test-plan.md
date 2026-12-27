@@ -16,7 +16,7 @@
 | 手动 UI 验收 | `UI-01`–`UI-20`（对应路线图 20 条）+ `UI-21`–`UI-28`（补充） | Win32 界面全流程 | 人工操作 + 截图记录 | 待 M3/M4 界面落地后于 M5 执行 |
 | 构建与静态检查 | `BLD-01`–`BLD-04` | 工程配置/编码/依赖/联网约束 | MSBuild 日志 + 脚本静态扫描 | 待 M1/M5 执行 |
 
-范围外（v1 不测）：账号注册与密码登录、多用户并发、网络同步、工资条打印/PDF、个税社保、多语言多币种（`docs/01-requirements.md` §1.2）。
+范围外（v1 不测）：账号注册、自助改密与账号管理页面、多用户并发、网络同步、工资条打印/PDF、个税社保、多语言多币种（`docs/01-requirements.md` §1.2）；登录与默认账号鉴权已纳入 v1（FR-AUTH）。
 
 ---
 
@@ -279,7 +279,7 @@ sqlite3 out\check.db "PRAGMA user_version; SELECT level, amount FROM salary_leve
 
 | 编号 | 关联需求 | 场景与步骤 | 期望 | 依据 |
 | --- | --- | --- | --- | --- |
-| IT-01 | FR-SYS-01, FR-SAL-03 | 在空文件上初始化；查询表清单、`PRAGMA user_version`、两张等级表 | 7 张表齐全：salary_levels、bonus_levels、employees、attendance、complaints、payroll、audit_log；`user_version=1`；salary_levels 10 行（1→5000 … 10→50000）、bonus_levels 3 行（1→5000、2→10000、3→15000）；重复执行建表脚本不报错、不重复插默认值 | FR-SYS-01、FR-SAL-03 |
+| IT-01 | FR-SYS-01, FR-SAL-03 | 在空文件上初始化；查询表清单、`PRAGMA user_version`、两张等级表 | 8 张表齐全：salary_levels、bonus_levels、employees、attendance、complaints、payroll、audit_log、users；`user_version=2`；salary_levels 10 行（1→5000 … 10→50000）、bonus_levels 3 行（1→5000、2→10000、3→15000）；重复执行建表脚本不报错、不重复插默认值 | FR-SYS-01、FR-SAL-03 |
 | IT-02 | FR-EMP-02 | 插入 T0001/TEST-ID-0001；再插同工号 T0001 不同身份证；再插 T0002/TEST-ID-0001；再插空工号/空身份证 | 第一次成功；重复工号报 UNIQUE 约束错误并映射为“工号已存在”；重复身份证映射为“身份证号已存在”；空值被 NOT NULL 拒绝；原记录不变；每种失败均为明确中文错误码/消息，不崩溃 | FR-EMP-02 |
 | IT-03 | FR-EMP-02, FR-ATT-02/05 | 插入非法数据：position_level=11（不存在）、gender=`未知`、active=2、attendance.status=6/−1、attendance.work_date=`2025-1-2`/`2025-13-01`、payroll.period=`2025-13`/`2025-1`、payroll.bonus=−1 | 全部被 CHECK/FK 拒绝，事务内无残留行；注意 `2025-02-30` 这类“格式对但日历不存在”的日期 DB CHECK 会通过，必须由 core 拦截（§10-Q3），本用例同时断言服务层拒绝 `2025-02-30` | FR-EMP-02、FR-ATT-02、FR-ATT-05、`db/schema.sql` |
 | IT-04 | FR-ATT-01 | 插入 (T0001, 2025-01-02, status=0) 成功；再插 (T0001, 2025-01-02, status=1) → 失败；改为 `UPDATE attendance SET status=1, late_start='09:15' WHERE ...`；不同员工同日期插入 | 第二次插入触发 `UNIQUE(employee_id, work_date)`，原记录保持 status=0；UPDATE 后仅 1 行且字段已更新；其他员工同日期允许；总数符合预期 | FR-ATT-01 |
@@ -352,7 +352,7 @@ sqlite3 out\check.db "PRAGMA user_version; SELECT level, amount FROM salary_leve
   3. 关闭程序；确认数据目录下生成 `payroll.db`；
   4. 用 SQLite 客户端执行：`PRAGMA user_version;`、`SELECT * FROM salary_levels ORDER BY level;`、`SELECT * FROM bonus_levels ORDER BY level;`；
   5. 再次启动程序，修改级别 1 金额后退出重启，确认修改保留。
-- 期望：自动建库并进入主界面，无错误提示；薪酬等级 10 行 `1→5000.00 … 10→50000.00`，奖励等级 3 行 `1→5000.00、2→10000.00、3→15000.00`；`user_version=1`；重启不重复建表、不重置用户已改数据；状态栏显示就绪。
+- 期望：自动建库并进入主界面，无错误提示；薪酬等级 10 行 `1→5000.00 … 10→50000.00`，奖励等级 3 行 `1→5000.00、2→10000.00、3→15000.00`；`user_version=2`；重启不重复建表、不重置用户已改数据；状态栏显示当前用户与就绪。
 
 ### UI-02 新增员工（合法）〔对应清单 #2〕
 
@@ -583,7 +583,7 @@ sqlite3 out\check.db "PRAGMA user_version; SELECT level, amount FROM salary_leve
 ### UI-22 角色切换与操作入口（补充）
 
 - 关联：需求 §2、FR-EMP-03、FR-SYS-03
-- 前置：主窗口右上角存在角色切换器；已有员工与一条待处理投诉。
+- 前置：已用不同账号登录过（登录窗口账号决定角色，主窗口右上角显示当前用户与「切换账号」）；已有员工与一条待处理投诉。
 - 步骤：
   1. 依次切换角色：管理员 → 录入员 → 员工 → 管理员，记录左侧导航项与页面内“新增/编辑/删除/结算/处理/导出”等按钮的可用状态；
   2. 在“员工”角色下尝试打开员工管理、薪酬设置、月度结算、投诉处理页（或直接点其按钮）；尝试查看他人考勤/薪酬；

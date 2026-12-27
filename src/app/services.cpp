@@ -1,6 +1,20 @@
 // PayrollWin32 · 应用服务层实现（校验、编排、事务、审计）
 // 约定：给用户看的消息用中文；失败不抛异常跨层；每个写操作成功后写审计日志；
 //       月度结算在事务内完成「备份 → 删除旧行 → 写入新行 → 写审计 → 提交」。
+// 密码哈希使用 Windows CNG（bcrypt.dll）的加盐 SHA-256，不存明文、不引入第三方库。
+
+// Windows 头文件必须在标准库之前包含，并关闭 min/max 宏与多余依赖
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+
+#pragma comment(lib, "bcrypt.lib")
+
 #include "app/services.h"
 
 #include <cmath>
@@ -196,6 +210,110 @@ std::string csvField(const std::string& value) {
     return quoted;
 }
 
+// ---------------- 密码哈希（Windows CNG · 加盐 SHA-256） ----------------
+// 存储格式约定：
+//   salt          = 16 字节随机数（BCryptGenRandom 系统首选随机源）的十六进制小写（32 字符）；
+//   password_hash = SHA-256(saltHex + ":" + password 的 UTF-8 字节) 的十六进制小写（64 字符）；
+// 数据库只保存盐与摘要，明文密码不落盘。
+
+constexpr std::size_t kSaltBytes = 16;
+
+std::string toHexLower(const unsigned char* data, std::size_t size) {
+    static const char kHexDigits[] = "0123456789abcdef";
+    std::string out;
+    out.resize(size * 2);
+    for (std::size_t i = 0; i < size; ++i) {
+        out[i * 2] = kHexDigits[(data[i] >> 4) & 0x0F];
+        out[i * 2 + 1] = kHexDigits[data[i] & 0x0F];
+    }
+    return out;
+}
+
+// 生成随机盐：16 字节 → 32 位十六进制小写；失败返回空串并写中文 error
+std::string makeSaltHex(std::string& error) {
+    error.clear();
+    unsigned char bytes[kSaltBytes] = {};
+    const NTSTATUS status =
+        BCryptGenRandom(nullptr, bytes, static_cast<ULONG>(sizeof(bytes)), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (status < 0) {
+        error = u8"生成账号随机盐失败";
+        return std::string();
+    }
+    return toHexLower(bytes, sizeof(bytes));
+}
+
+// 计算 SHA-256 并返回十六进制小写（64 字符）；失败返回空串并写中文 error
+std::string sha256Hex(const std::string& data, std::string& error) {
+    error.clear();
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    NTSTATUS status = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
+    if (status < 0 || alg == nullptr) {
+        error = u8"SHA-256 算法不可用";
+        return std::string();
+    }
+    DWORD digestSize = 0;
+    ULONG written = 0;
+    status = BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&digestSize),
+                               static_cast<ULONG>(sizeof(digestSize)), &written, 0);
+    if (status < 0 || digestSize == 0 || digestSize > 64) {
+        BCryptCloseAlgorithmProvider(alg, 0);
+        error = u8"读取 SHA-256 摘要长度失败";
+        return std::string();
+    }
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    status = BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0);
+    if (status < 0 || hash == nullptr) {
+        BCryptCloseAlgorithmProvider(alg, 0);
+        error = u8"创建 SHA-256 哈希对象失败";
+        return std::string();
+    }
+    std::vector<unsigned char> digest(digestSize, 0);
+    status = BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())),
+                            static_cast<ULONG>(data.size()), 0);
+    if (status >= 0) {
+        status = BCryptFinishHash(hash, digest.data(), digestSize, 0);
+    }
+    BCryptDestroyHash(hash);
+    BCryptCloseAlgorithmProvider(alg, 0);
+    if (status < 0) {
+        error = u8"计算 SHA-256 摘要失败";
+        return std::string();
+    }
+    return toHexLower(digest.data(), digest.size());
+}
+
+// 密码摘要：SHA-256(saltHex + ":" + password) 的十六进制小写
+std::string passwordDigestHex(const std::string& saltHex, const std::string& password,
+                              std::string& error) {
+    return sha256Hex(saltHex + ":" + password, error);
+}
+
+// 不提前退出的逐字节比较，降低按比较耗时逐位猜测摘要的可能
+bool constantTimeEquals(const std::string& a, const std::string& b) {
+    const std::size_t maxLength = a.size() > b.size() ? a.size() : b.size();
+    unsigned char diff = (a.size() == b.size()) ? 0 : 1;
+    for (std::size_t i = 0; i < maxLength; ++i) {
+        const unsigned char ca = i < a.size() ? static_cast<unsigned char>(a[i]) : 0;
+        const unsigned char cb = i < b.size() ? static_cast<unsigned char>(b[i]) : 0;
+        diff = static_cast<unsigned char>(diff | static_cast<unsigned char>(ca ^ cb));
+    }
+    return diff == 0;
+}
+
+// 默认账号（明文仅用于首次创建时的演示/文档，库中只存盐与摘要）
+struct DefaultAccount {
+    const char* username;
+    const char* password;
+    const char* role;
+    const char* displayName;
+};
+
+const DefaultAccount kDefaultAccounts[] = {
+    {"admin", "admin123", kRoleAdmin, u8"系统管理员"},
+    {"clerk", "clerk123", kRoleClerk, u8"录入员"},
+    {"employee", "employee123", kRoleEmployee, u8"普通员工"},
+};
+
 } // namespace
 
 // ---------------- 日期 / 月份校验（供测试/UI 复用） ----------------
@@ -234,6 +352,111 @@ bool isValidDate(const std::string& text) {
         return false;
     }
     return day >= 1 && day <= daysInMonth(year, month);
+}
+
+// ===========================================================================
+// AuthService · 登录与账号（加盐 SHA-256 口令校验）
+// ===========================================================================
+
+bool AuthService::ensureDefaultAccounts(std::string& error) {
+    data::UserRepository repo(m_db);
+
+    for (const DefaultAccount& def : kDefaultAccounts) {
+        // 先查是否已存在：已存在则跳过，绝不覆盖已有账号的密码、角色或启用状态
+        std::string lookupError;
+        const std::optional<core::UserAccount> existing = repo.findByUsername(def.username, lookupError);
+        if (!lookupError.empty()) {
+            error = u8"检查默认账号 " + std::string(def.username) + u8" 失败：" + lookupError;
+            return false;
+        }
+        if (existing.has_value()) {
+            continue;
+        }
+
+        std::string saltError;
+        const std::string saltHex = makeSaltHex(saltError);
+        if (saltHex.empty()) {
+            error = u8"创建默认账号 " + std::string(def.username) + u8" 失败：" + saltError;
+            return false;
+        }
+        std::string hashError;
+        const std::string digest = passwordDigestHex(saltHex, def.password, hashError);
+        if (digest.empty()) {
+            error = u8"创建默认账号 " + std::string(def.username) + u8" 失败：" + hashError;
+            return false;
+        }
+
+        core::UserAccount account;
+        account.username = def.username;
+        account.password_hash = digest;
+        account.salt = saltHex;
+        account.role = def.role;
+        account.display_name = def.displayName;
+        account.employee_id.clear();  // 默认账号未绑定工号（存 NULL）
+        account.active = true;
+
+        std::string insertError;
+        if (!repo.insert(account, insertError)) {
+            error = u8"创建默认账号 " + std::string(def.username) + u8" 失败：" + insertError;
+            return false;
+        }
+    }
+
+    error.clear();
+    return true;
+}
+
+LoginResult AuthService::login(const std::string& username, const std::string& password) {
+    LoginResult result;
+
+    if (isBlank(username)) {
+        result.message = u8"请输入账号和密码";
+        return result;
+    }
+    if (password.empty()) {
+        result.message = u8"请输入密码";
+        return result;
+    }
+
+    data::UserRepository repo(m_db);
+    std::string error;
+    const std::optional<core::UserAccount> user = repo.findByUsername(username, error);
+    if (!error.empty()) {
+        result.message = u8"登录失败：" + error;
+        return result;
+    }
+    if (!user.has_value()) {
+        // 账号不存在与密码错误使用同一提示，避免泄露账号是否存在
+        result.message = u8"账号或密码错误";
+        return result;
+    }
+
+    std::string hashError;
+    const std::string computed = passwordDigestHex(user->salt, password, hashError);
+    if (computed.empty()) {
+        result.message = u8"登录失败：" + hashError;
+        return result;
+    }
+    if (!constantTimeEquals(computed, user->password_hash)) {
+        result.message = u8"账号或密码错误";
+        return result;
+    }
+    if (!user->active) {
+        result.message = u8"账号已停用，请联系管理员";
+        return result;
+    }
+
+    // 登录成功：写审计 auth.login（失败不阻止登录，避免审计故障把用户挡在门外）
+    std::string auditError;
+    (void)writeAudit(m_db, user->role, "auth.login", user->username, auditError);
+
+    result.ok = true;
+    result.message = u8"登录成功";
+    result.username = user->username;
+    result.role = user->role;
+    result.displayName = user->display_name;
+    result.employeeId = user->employee_id;
+    return result;
 }
 
 // ===========================================================================

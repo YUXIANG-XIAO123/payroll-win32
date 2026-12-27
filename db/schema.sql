@@ -1,5 +1,6 @@
--- PayrollWin32 · SQLite schema v1
+-- PayrollWin32 · SQLite schema v2
 -- 执行前提：PRAGMA foreign_keys = ON;
+-- 与 src/data/schema_sql.h 中的 kSchemaSql 保持同步（v1 → v2 仅新增 users 表）。
 
 PRAGMA foreign_keys = ON;
 
@@ -91,6 +92,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail     TEXT NOT NULL DEFAULT ''
 );
 
+-- 系统账号（v2 新增）：登录界面与角色身份的依据；密码只存加盐 SHA-256，不存明文
+CREATE TABLE IF NOT EXISTS users (
+    username      TEXT PRIMARY KEY,
+    password_hash TEXT NOT NULL,
+    salt          TEXT NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('admin', 'clerk', 'employee')),
+    display_name  TEXT NOT NULL,
+    employee_id   TEXT,
+    active        INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    created_at    TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    updated_at    TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE SET NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_employees_name        ON employees(name);
 CREATE INDEX IF NOT EXISTS idx_employees_active      ON employees(active);
 CREATE INDEX IF NOT EXISTS idx_attendance_date       ON attendance(work_date);
@@ -110,4 +125,4 @@ INSERT OR IGNORE INTO bonus_levels(level, amount) VALUES
 
 COMMIT;
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;

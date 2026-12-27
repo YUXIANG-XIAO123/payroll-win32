@@ -2,6 +2,7 @@
 #include "main_window.h"
 
 #include "page_base.h"
+#include "ui_common.h"
 #include "pages/attendance_page.h"
 #include "pages/complaints_page.h"
 #include "pages/dashboard_page.h"
@@ -36,10 +37,9 @@ constexpr int kMinHeightDip = 680;
 constexpr int kHeaderHeightDip = 60;
 constexpr int kHeaderPaddingDip = 20;
 constexpr int kHeaderTitleWidthDip = 360;
-constexpr int kRoleLabelWidthDip = 84;
-constexpr int kRoleComboWidthDip = 140;
-constexpr int kRoleComboClosedHeightDip = 26;
-constexpr int kRoleComboDropHeightDip = 240;
+constexpr int kUserLabelWidthDip = 300;
+constexpr int kSwitchButtonWidthDip = 92;
+constexpr int kHeaderButtonHeightDip = 28;
 constexpr int kHeaderGapDip = 8;
 
 constexpr int kOuterMarginDip = 12;
@@ -62,21 +62,14 @@ constexpr const wchar_t* kPageTitles[] = {
 static_assert(std::size(kPageTitles) == static_cast<std::size_t>(NavPage::Count),
               "kPageTitles 必须与 NavPage 枚举一一对应");
 
-constexpr const wchar_t* kRoleNames[] = {
-    L"管理员",
-    L"录入员",
-    L"员工",
-};
-static_assert(std::size(kRoleNames) == static_cast<std::size_t>(UserRole::Count),
-              "kRoleNames 必须与 UserRole 枚举一一对应");
-
 HMENU ToControlId(int id) noexcept {
     return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id));
 }
 
 }  // namespace
 
-MainWindow::MainWindow(data::Database& db) noexcept : m_db(db) {}
+MainWindow::MainWindow(data::Database& db, const LoginSession& session) noexcept
+    : m_db(db), m_session(session), m_currentRole(session.roleEnum) {}
 
 MainWindow::~MainWindow() noexcept {
     DestroyFonts();
@@ -216,14 +209,17 @@ bool MainWindow::OnCreate() {
                                     staticStyle | SS_LEFT | SS_CENTERIMAGE,
                                     0, 0, 0, 0, m_hwnd, ToControlId(IDC_HEADER_TITLE),
                                     m_instance, nullptr);
-    m_roleLabel = CreateWindowExW(0, L"STATIC", L"当前角色：",
-                                  staticStyle | SS_RIGHT | SS_CENTERIMAGE,
-                                  0, 0, 0, 0, m_hwnd, ToControlId(IDC_ROLE_LABEL),
+    const std::wstring display = Utf8ToWide(m_session.displayName.empty() ? m_session.username : m_session.displayName);
+    const std::wstring userText = L"当前用户：" + display + L" / " + Utf8ToWide(m_session.username) +
+                                  L"（" + RoleDisplayName(m_currentRole) + L"）";
+    m_userLabel = CreateWindowExW(0, L"STATIC", userText.c_str(),
+                                  staticStyle | SS_RIGHT | SS_CENTERIMAGE | SS_PATHELLIPSIS,
+                                  0, 0, 0, 0, m_hwnd, ToControlId(IDC_USER_LABEL),
                                   m_instance, nullptr);
-    m_roleCombo = CreateWindowExW(0, L"COMBOBOX", nullptr,
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
-                                  0, 0, 0, 0, m_hwnd, ToControlId(IDC_ROLE_COMBO),
-                                  m_instance, nullptr);
+    m_switchButton = CreateWindowExW(0, L"BUTTON", L"切换账号",
+                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                     0, 0, 0, 0, m_hwnd, ToControlId(IDC_SWITCH_USER),
+                                     m_instance, nullptr);
     m_nav = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
                             WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP |
                                 LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
@@ -233,17 +229,13 @@ bool MainWindow::OnCreate() {
                                WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
                                0, 0, 0, 0, m_hwnd, ToControlId(IDC_STATUS_BAR),
                                m_instance, nullptr);
-    if (!m_headerTitle || !m_roleLabel || !m_roleCombo || !m_nav || !m_status) {
+    if (!m_headerTitle || !m_userLabel || !m_switchButton || !m_nav || !m_status) {
         return false;
     }
 
     for (const wchar_t* title : kPageTitles) {
         SendMessageW(m_nav, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(title));
     }
-    for (const wchar_t* roleName : kRoleNames) {
-        SendMessageW(m_roleCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(roleName));
-    }
-    SendMessageW(m_roleCombo, CB_SETCURSEL, static_cast<WPARAM>(UserRole::Admin), 0);
 
     ApplyFonts();
     if (!CreatePages()) {
@@ -304,11 +296,10 @@ void MainWindow::OnCommand(int id, int notifyCode) {
         }
         break;
 
-    case IDC_ROLE_COMBO:
-        if (notifyCode == CBN_SELCHANGE) {
-            SyncRoleFromCombo();
-            ApplyRoleToPages();
-            UpdateStatusBar();
+    case IDC_SWITCH_USER:
+        if (notifyCode == BN_CLICKED) {
+            m_switchRequested = true;
+            DestroyWindow(m_hwnd);
         }
         break;
 
@@ -318,7 +309,7 @@ void MainWindow::OnCommand(int id, int notifyCode) {
 }
 
 LRESULT MainWindow::OnCtlColorStatic(HDC hdc, HWND control) {
-    if ((control == m_headerTitle || control == m_roleLabel) && m_whiteBrush != nullptr) {
+    if ((control == m_headerTitle || control == m_userLabel) && m_whiteBrush != nullptr) {
         SetBkColor(hdc, kWhiteColor);
         SetTextColor(hdc, kTextColor);
         return reinterpret_cast<LRESULT>(m_whiteBrush);
@@ -377,24 +368,28 @@ void MainWindow::Layout() {
     }
 
     const int headerPadding = win32::ScaleDip(kHeaderPaddingDip, dpi);
-    const int comboWidth = win32::ScaleDip(kRoleComboWidthDip, dpi);
-    int comboLeft = clientWidth - headerPadding - comboWidth;
-    if (comboLeft < 0) {
-        comboLeft = 0;
+    const int buttonWidth = win32::ScaleDip(kSwitchButtonWidthDip, dpi);
+    const int buttonHeight = win32::ScaleDip(kHeaderButtonHeightDip, dpi);
+    int buttonLeft = clientWidth - headerPadding - buttonWidth;
+    if (buttonLeft < 0) {
+        buttonLeft = 0;
     }
-    const int comboClosedHeight = win32::ScaleDip(kRoleComboClosedHeightDip, dpi);
-    const int comboTop = (headerHeight - comboClosedHeight) / 2;
-    if (m_roleCombo != nullptr) {
-        MoveWindow(m_roleCombo, comboLeft, comboTop, comboWidth,
-                   win32::ScaleDip(kRoleComboDropHeightDip, dpi), TRUE);
+    const int buttonTop = (headerHeight - buttonHeight) / 2;
+    if (m_switchButton != nullptr) {
+        MoveWindow(m_switchButton, buttonLeft, buttonTop, buttonWidth, buttonHeight, TRUE);
     }
-    if (m_roleLabel != nullptr) {
-        const int labelWidth = win32::ScaleDip(kRoleLabelWidthDip, dpi);
-        int labelLeft = comboLeft - win32::ScaleDip(kHeaderGapDip, dpi) - labelWidth;
+    if (m_userLabel != nullptr) {
+        const int gap = win32::ScaleDip(kHeaderGapDip, dpi);
+        const int labelWidth = win32::ScaleDip(kUserLabelWidthDip, dpi);
+        int labelLeft = buttonLeft - gap - labelWidth;
         if (labelLeft < 0) {
             labelLeft = 0;
         }
-        MoveWindow(m_roleLabel, labelLeft, 0, labelWidth, headerHeight, TRUE);
+        int actualWidth = buttonLeft - gap - labelLeft;
+        if (actualWidth < 0) {
+            actualWidth = 0;
+        }
+        MoveWindow(m_userLabel, labelLeft, 0, actualWidth, headerHeight, TRUE);
     }
 
     const int margin = win32::ScaleDip(kOuterMarginDip, dpi);
@@ -456,8 +451,8 @@ void MainWindow::DestroyFonts() noexcept {
 
 void MainWindow::ApplyFonts() {
     win32::SetControlFont(m_headerTitle, m_titleFont);
-    win32::SetControlFont(m_roleLabel, m_uiFont);
-    win32::SetControlFont(m_roleCombo, m_uiFont);
+    win32::SetControlFont(m_userLabel, m_uiFont);
+    win32::SetControlFont(m_switchButton, m_uiFont);
     win32::SetControlFont(m_nav, m_uiFont);
     win32::SetControlFont(m_status, m_uiFont);
 }
@@ -480,31 +475,15 @@ void MainWindow::SelectPage(int index) {
     UpdateStatusBar();
 }
 
-void MainWindow::ApplyRoleToPages() {
-    for (std::unique_ptr<PageBase>& page : m_pages) {
-        if (page) {
-            page->SetRole(m_currentRole);
-        }
-    }
-    if (m_currentPageIndex >= 0 && m_currentPageIndex < static_cast<int>(m_pages.size())) {
-        m_pages[static_cast<std::size_t>(m_currentPageIndex)]->RefreshPage();
-    }
-}
-
-void MainWindow::SyncRoleFromCombo() {
-    const LRESULT selected = SendMessageW(m_roleCombo, CB_GETCURSEL, 0, 0);
-    if (selected >= 0 && selected < static_cast<LRESULT>(UserRole::Count)) {
-        m_currentRole = static_cast<UserRole>(selected);
-    }
-}
-
 void MainWindow::UpdateStatusBar() {
     if (m_status == nullptr) {
         return;
     }
-    std::wstring text = L"就绪  |  当前角色：";
+    std::wstring text = L"就绪  |  当前用户：";
+    text += Utf8ToWide(m_session.displayName.empty() ? m_session.username : m_session.displayName);
+    text += L"（";
     text += RoleDisplayName(m_currentRole);
-    text += L"  |  当前页面：";
+    text += L"）  |  当前页面：";
     if (m_currentPageIndex >= 0 && m_currentPageIndex < static_cast<int>(std::size(kPageTitles))) {
         text += kPageTitles[m_currentPageIndex];
     }

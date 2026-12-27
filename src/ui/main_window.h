@@ -16,7 +16,7 @@ class PageBase;
 
 class MainWindow final {
 public:
-    explicit MainWindow(data::Database& db) noexcept;
+    MainWindow(data::Database& db, const LoginSession& session) noexcept;
     ~MainWindow() noexcept;
 
     MainWindow(const MainWindow&) = delete;
@@ -25,6 +25,8 @@ public:
     // 注册窗口类并创建、显示主窗口。失败返回 false。
     bool Create(HINSTANCE instance, int showCmd);
     HWND Handle() const noexcept { return m_hwnd; }
+    // 用户点击「切换账号」关闭窗口时为 true。
+    bool SwitchRequested() const noexcept { return m_switchRequested; }
 
 private:
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -43,19 +45,18 @@ private:
 
     bool CreatePages();
     void SelectPage(int index);
-    void ApplyRoleToPages();
-    void SyncRoleFromCombo();
     void UpdateStatusBar();
 
     data::Database& m_db;
+    LoginSession m_session;
 
     HWND m_hwnd = nullptr;
     HINSTANCE m_instance = nullptr;
     UINT m_dpi = 96;
 
     HWND m_headerTitle = nullptr;
-    HWND m_roleLabel = nullptr;
-    HWND m_roleCombo = nullptr;
+    HWND m_userLabel = nullptr;
+    HWND m_switchButton = nullptr;
     HWND m_nav = nullptr;
     HWND m_status = nullptr;
 
@@ -68,6 +69,7 @@ private:
     std::vector<std::unique_ptr<PageBase>> m_pages;
     int m_currentPageIndex = 0;
     UserRole m_currentRole = UserRole::Admin;
+    bool m_switchRequested = false;
 };
 
 }  // namespace payroll::ui

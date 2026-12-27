@@ -1,5 +1,7 @@
-// PayrollWin32 · 界面层公共枚举与角色文本
+// PayrollWin32 · 界面层公共枚举、角色文本与登录会话
 #pragma once
+
+#include <string>
 
 namespace payroll::ui {
 
@@ -15,7 +17,7 @@ enum class NavPage : int {
     Count,
 };
 
-// 当前角色；顺序与顶栏角色下拉框一致。
+// 当前角色；顺序与角色显示相关映射一致。
 enum class UserRole : int {
     Admin = 0,
     Clerk,
@@ -48,5 +50,24 @@ inline const wchar_t* RoleDisplayName(UserRole role) {
         return L"员工";
     }
 }
+
+inline UserRole RoleFromCode(const std::string& code) {
+    if (code == "admin") {
+        return UserRole::Admin;
+    }
+    if (code == "clerk") {
+        return UserRole::Clerk;
+    }
+    return UserRole::Employee;
+}
+
+// 登录成功后传递给主窗口的会话信息。
+struct LoginSession {
+    std::string username;
+    std::string displayName;
+    std::string role;       // admin / clerk / employee
+    std::string employeeId; // 可空
+    UserRole roleEnum = UserRole::Employee;
+};
 
 }  // namespace payroll::ui

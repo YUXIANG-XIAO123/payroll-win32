@@ -1,14 +1,14 @@
-// PayrollWin32 · 内嵌 SQLite schema v1（与 db/schema.sql 保持同步）
+// PayrollWin32 · 内嵌 SQLite schema v2（与 db/schema.sql 保持同步）
 // 说明：
 //   - 由 Database::initialize 在事务内执行；因此不包含 BEGIN / COMMIT；
 //   - PRAGMA foreign_keys 已在 Database::open 设置，这里不再重复（事务内设置无效）；
-//   - 末尾的 PRAGMA user_version = 1 可在事务内执行并随回滚撤销。
+//   - 末尾的 PRAGMA user_version = 2 可在事务内执行并随回滚撤销。
 #pragma once
 
 namespace payroll::data {
 
 inline constexpr const char* kSchemaSql = R"SQL(
--- PayrollWin32 · SQLite schema v1（等价于 db/schema.sql）
+-- PayrollWin32 · SQLite schema v2（等价于 db/schema.sql）
 
 CREATE TABLE IF NOT EXISTS salary_levels (
     level  INTEGER PRIMARY KEY CHECK (level BETWEEN 1 AND 10),
@@ -96,6 +96,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail     TEXT NOT NULL DEFAULT ''
 );
 
+-- 系统账号（v2 新增）：登录界面与角色身份的依据；密码只存加盐 SHA-256，不存明文
+CREATE TABLE IF NOT EXISTS users (
+    username      TEXT PRIMARY KEY,
+    password_hash TEXT NOT NULL,
+    salt          TEXT NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('admin', 'clerk', 'employee')),
+    display_name  TEXT NOT NULL,
+    employee_id   TEXT,
+    active        INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    created_at    TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    updated_at    TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE SET NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_employees_name        ON employees(name);
 CREATE INDEX IF NOT EXISTS idx_employees_active      ON employees(active);
 CREATE INDEX IF NOT EXISTS idx_attendance_date       ON attendance(work_date);
@@ -113,7 +127,30 @@ INSERT OR IGNORE INTO salary_levels(level, amount) VALUES
 INSERT OR IGNORE INTO bonus_levels(level, amount) VALUES
     (1, 5000), (2, 10000), (3, 15000);
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
+)SQL";
+
+// v1 → v2 迁移脚本（供已存在的 v1 数据库在事务内升级使用）：
+//   - 只新增 users 表并把 user_version 升到 2；
+//   - 不含 BEGIN / COMMIT，由 Database::initialize 负责开启/提交/回滚事务；
+//   - 不新增索引（保持 idx_ 索引数 8），不触碰既有业务数据。
+inline constexpr const char* kMigrationV1ToV2Sql = R"SQL(
+-- PayrollWin32 · SQLite 迁移 v1 → v2：新增系统账号表 users
+
+CREATE TABLE IF NOT EXISTS users (
+    username      TEXT PRIMARY KEY,
+    password_hash TEXT NOT NULL,
+    salt          TEXT NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('admin', 'clerk', 'employee')),
+    display_name  TEXT NOT NULL,
+    employee_id   TEXT,
+    active        INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    created_at    TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    updated_at    TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE SET NULL
+);
+
+PRAGMA user_version = 2;
 )SQL";
 
 }  // namespace payroll::data

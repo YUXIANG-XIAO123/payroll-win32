@@ -199,6 +199,24 @@ std::string describeComplaintConstraint(const std::string& message) {
     return u8"投诉数据不满足数据库约束：" + message;
 }
 
+std::string describeUserConstraint(const std::string& message) {
+    // 主键 / 唯一约束：TEXT PRIMARY KEY 冲突时 SQLite 报 "UNIQUE constraint failed: users.username"
+    if (containsText(message, "UNIQUE") || containsText(message, "PRIMARY KEY") ||
+        containsText(message, "users.username")) {
+        return u8"账号已存在";
+    }
+    if (containsText(message, "FOREIGN KEY")) {
+        return u8"关联的员工工号不存在";
+    }
+    if (containsText(message, "role")) {
+        return u8"账号角色不合法（仅支持 admin / clerk / employee）";
+    }
+    if (containsText(message, "active")) {
+        return u8"账号启用状态取值不合法（仅支持 0 / 1）";
+    }
+    return u8"账号数据不满足数据库约束：" + message;
+}
+
 std::string describePayrollConstraint(const std::string& message) {
     if (containsText(message, "FOREIGN KEY")) {
         return u8"员工不存在，无法保存薪酬记录（工号无效）";
@@ -998,6 +1016,133 @@ bool PayrollRepository::insert(const core::PayrollItem& item, std::string& error
     bindDouble(st.stmt, 11, item.total);
 
     return finishWrite(db, sqlite3_step(st.stmt), u8"保存月度薪酬", describePayrollConstraint, error);
+}
+
+// ================================================================ 系统账号（users）
+
+namespace {
+
+constexpr const char* kUserColumns =
+    "username, password_hash, salt, role, display_name, employee_id, active, created_at, updated_at";
+
+core::UserAccount readUser(sqlite3_stmt* stmt) {
+    core::UserAccount user;
+    user.username = columnText(stmt, 0);
+    user.password_hash = columnText(stmt, 1);
+    user.salt = columnText(stmt, 2);
+    user.role = columnText(stmt, 3);
+    user.display_name = columnText(stmt, 4);
+    user.employee_id = columnText(stmt, 5);  // NULL -> 空串
+    user.active = sqlite3_column_int(stmt, 6) != 0;
+    user.created_at = columnText(stmt, 7);
+    user.updated_at = columnText(stmt, 8);
+    return user;
+}
+
+}  // namespace
+
+std::optional<core::UserAccount> UserRepository::findByUsername(const std::string& username,
+                                                                std::string& error) const {
+    sqlite3* db = requireHandle(m_db, error);
+    if (!db) {
+        return std::nullopt;
+    }
+    const std::string sql =
+        std::string("SELECT ") + kUserColumns + " FROM users WHERE username = ?";
+    Statement st;
+    if (!prepareStatement(db, sql, st, error)) {
+        error = u8"查询账号失败：" + error;
+        return std::nullopt;
+    }
+    bindText(st.stmt, 1, username);
+
+    const int rc = sqlite3_step(st.stmt);
+    if (rc == SQLITE_ROW) {
+        const core::UserAccount user = readUser(st.stmt);
+        error.clear();
+        return user;
+    }
+    if (rc == SQLITE_DONE) {
+        error.clear();
+        return std::nullopt;
+    }
+    error = u8"查询账号失败：" + errmsgOf(db);
+    return std::nullopt;
+}
+
+bool UserRepository::insert(const core::UserAccount& user, std::string& error) {
+    sqlite3* db = requireHandle(m_db, error);
+    if (!db) {
+        return false;
+    }
+    const char* sql =
+        "INSERT INTO users(username, password_hash, salt, role, display_name, employee_id, active, "
+        "created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
+    Statement st;
+    if (!prepareStatement(db, sql, st, error)) {
+        error = u8"新增账号失败：" + error;
+        return false;
+    }
+    bindText(st.stmt, 1, user.username);
+    bindText(st.stmt, 2, user.password_hash);
+    bindText(st.stmt, 3, user.salt);
+    bindText(st.stmt, 4, user.role);
+    bindText(st.stmt, 5, user.display_name);
+    bindTextOrNull(st.stmt, 6, user.employee_id);  // 空串存 NULL（未绑定员工）
+    bindInt(st.stmt, 7, user.active ? 1 : 0);
+
+    return finishWrite(db, sqlite3_step(st.stmt), u8"新增账号", describeUserConstraint, error);
+}
+
+bool UserRepository::updatePassword(const std::string& username, const std::string& passwordHash,
+                                    const std::string& salt, std::string& error) {
+    sqlite3* db = requireHandle(m_db, error);
+    if (!db) {
+        return false;
+    }
+    const char* sql =
+        "UPDATE users SET password_hash = ?, salt = ?, updated_at = CURRENT_TIMESTAMP WHERE username = ?";
+    Statement st;
+    if (!prepareStatement(db, sql, st, error)) {
+        error = u8"修改账号密码失败：" + error;
+        return false;
+    }
+    bindText(st.stmt, 1, passwordHash);
+    bindText(st.stmt, 2, salt);
+    bindText(st.stmt, 3, username);
+
+    if (!finishWrite(db, sqlite3_step(st.stmt), u8"修改账号密码", describeUserConstraint, error)) {
+        return false;
+    }
+    if (sqlite3_changes(db) == 0) {
+        error = u8"账号不存在，无法修改密码：" + username;
+        return false;
+    }
+    return true;
+}
+
+bool UserRepository::setActive(const std::string& username, bool active, std::string& error) {
+    sqlite3* db = requireHandle(m_db, error);
+    if (!db) {
+        return false;
+    }
+    const char* sql = "UPDATE users SET active = ?, updated_at = CURRENT_TIMESTAMP WHERE username = ?";
+    Statement st;
+    if (!prepareStatement(db, sql, st, error)) {
+        error = u8"更新账号启用状态失败：" + error;
+        return false;
+    }
+    bindInt(st.stmt, 1, active ? 1 : 0);
+    bindText(st.stmt, 2, username);
+
+    if (!finishWrite(db, sqlite3_step(st.stmt), u8"更新账号启用状态", describeUserConstraint, error)) {
+        return false;
+    }
+    if (sqlite3_changes(db) == 0) {
+        error = u8"账号不存在，无法更新启用状态：" + username;
+        return false;
+    }
+    return true;
 }
 
 // ================================================================ 审计日志

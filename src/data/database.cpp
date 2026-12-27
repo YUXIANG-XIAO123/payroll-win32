@@ -15,7 +15,8 @@ namespace payroll::data {
 namespace {
 
 constexpr int kBusyTimeoutMs = 3000;
-constexpr int kSupportedSchemaVersion = 1;
+constexpr int kSupportedSchemaVersion = 2;   // 当前程序支持的最高结构版本（v2：新增 users 表）
+constexpr int kLegacySchemaVersionV1 = 1;    // 旧版本：启动时在事务内自动迁移到 v2
 
 // 取当前连接最近一次 SQLite 错误文本
 std::string sqliteMessage(sqlite3* db) {
@@ -323,36 +324,68 @@ bool Database::initialize(std::string& error) {
         error.clear();
         return true;
     }
-    if (version != 0) {
-        error = u8"数据库版本不受支持（v" + std::to_string(version) + u8"）";
+    if (version != 0 && version != kLegacySchemaVersionV1) {
+        // 例如 v3+ 已被上面的高版本分支拦截，这里兜底未知/异常版本
+        error = u8"数据库版本不受支持（v" + std::to_string(version) + u8"，程序支持 v0/v1/v" +
+                std::to_string(kSupportedSchemaVersion) + u8"）";
         return false;
     }
 
-    // 版本 0：在单个事务内建表、写入默认字典数据并更新 user_version
-    if (!begin(error)) {
+    // 两条升级路径共用同一事务流程：
+    //   v0（全新库）  ：执行 kSchemaSql 建立 v2 全量结构（含字典数据）→ 校验版本为 v2 → 提交；
+    //   v1（旧版本库）：执行 kMigrationV1ToV2Sql 仅新增 users 表 → 校验版本为 v2 → 提交；
+    // 任何一步失败都回滚，避免留下半升级状态。
+    const bool migratingFromV1 = (version == kLegacySchemaVersionV1);
+    const char* const upgradeSql = migratingFromV1 ? kMigrationV1ToV2Sql : kSchemaSql;
+    const std::string failurePrefix =
+        migratingFromV1 ? std::string(u8"数据库从 v1 升级到 v2 失败：") : std::string(u8"初始化数据库结构失败：");
+
+    std::string beginError;
+    if (!begin(beginError)) {
+        error = migratingFromV1 ? failurePrefix + beginError : beginError;
         return false;
     }
+
+    // 在事务内再确认一次版本：迁移脚本执行前数据库仍应是预期版本
+    int currentVersion = 0;
+    std::string sqliteError2;
+    if (!queryUserVersion(m_db, currentVersion, sqliteError2)) {
+        rollback();
+        error = failurePrefix + u8"读取数据库版本失败：" + sqliteError2;
+        return false;
+    }
+    if (currentVersion != version) {
+        rollback();
+        error = failurePrefix + u8"数据库版本在升级前发生变化（预期 v" + std::to_string(version) +
+                u8"，实际 v" + std::to_string(currentVersion) + u8"）";
+        return false;
+    }
+
     std::string schemaError;
-    if (!exec(kSchemaSql, schemaError)) {
+    if (!exec(upgradeSql, schemaError)) {
         rollback();
-        error = u8"初始化数据库结构失败：" + schemaError;
+        error = failurePrefix + schemaError;
         return false;
     }
+
     int updatedVersion = 0;
-    if (!queryUserVersion(m_db, updatedVersion, sqliteError)) {
+    std::string verifyError;
+    if (!queryUserVersion(m_db, updatedVersion, verifyError)) {
         rollback();
-        error = u8"初始化后校验数据库版本失败：" + sqliteError;
+        error = failurePrefix + u8"升级后校验数据库版本失败：" + verifyError;
         return false;
     }
     if (updatedVersion != kSupportedSchemaVersion) {
         rollback();
-        error = u8"初始化数据库结构失败：版本号未更新为 v" + std::to_string(kSupportedSchemaVersion);
+        error = failurePrefix + u8"版本号未更新为 v" + std::to_string(kSupportedSchemaVersion);
         return false;
     }
+
     std::string commitError;
     if (!commit(commitError)) {
         rollback();
-        error = u8"提交初始化事务失败：" + commitError;
+        error = migratingFromV1 ? failurePrefix + u8"提交事务失败：" + commitError
+                                : u8"提交初始化事务失败：" + commitError;
         return false;
     }
     error.clear();
