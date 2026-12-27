@@ -97,6 +97,10 @@
     </ResourceCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="src\core\salary_rules.cpp" />
+    <ClCompile Include="src\data\database.cpp" />
+    <ClCompile Include="src\data\repositories.cpp" />
+    <ClCompile Include="src\app\services.cpp" />
     <ClCompile Include="src\ui\main.cpp" />
     <ClCompile Include="src\ui\main_window.cpp" />
     <ClCompile Include="src\ui\page_base.cpp" />
@@ -111,6 +115,13 @@
     <ClCompile Include="src\ui\pages\reports_page.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\core\money.h" />
+    <ClInclude Include="src\core\model.h" />
+    <ClInclude Include="src\core\salary_rules.h" />
+    <ClInclude Include="src\data\database.h" />
+    <ClInclude Include="src\data\repositories.h" />
+    <ClInclude Include="src\data\schema_sql.h" />
+    <ClInclude Include="src\app\services.h" />
     <ClInclude Include="src\ui\main_window.h" />
     <ClInclude Include="src\ui\page_base.h" />
     <ClInclude Include="src\ui\resource.h" />
