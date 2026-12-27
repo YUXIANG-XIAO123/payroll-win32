@@ -105,7 +105,7 @@ int AppendListViewRow(HWND list, const std::vector<std::wstring>& columns, LPARA
         return -1;
     }
     for (int i = 1; i < static_cast<int>(columns.size()); ++i) {
-        (void)ListView_SetItemText(list, inserted, i, const_cast<wchar_t*>(columns[static_cast<std::size_t>(i)].c_str()));
+        ListView_SetItemText(list, inserted, i, const_cast<wchar_t*>(columns[static_cast<std::size_t>(i)].c_str()));
     }
     return inserted;
 }
@@ -121,9 +121,9 @@ void SelectListViewRow(HWND list, int row) {
     if (list == nullptr) {
         return;
     }
-    (void)ListView_SetItemState(list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    ListView_SetItemState(list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
     if (row >= 0 && row < ListView_GetItemCount(list)) {
-        (void)ListView_SetItemState(list, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        ListView_SetItemState(list, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
         (void)ListView_EnsureVisible(list, row, FALSE);
     }
 }
