@@ -283,7 +283,7 @@ bool allDigits(const std::string& text, std::size_t start, std::size_t count) {
 // 备份文件名：payroll-YYYYMMDD-HHMMSS.db（同秒冲突允许 -N 后缀）
 bool isBackupFileName(const std::string& name) {
     const std::string prefix = "payroll-";
-    if (name.size() < prefix.size() + 8 + 1 + 6 + 4) {
+    if (name.size() < prefix.size() + 8 + 1 + 6 + 3) {
         return false;
     }
     if (name.compare(0, prefix.size(), prefix) != 0) {
