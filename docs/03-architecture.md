@@ -95,7 +95,7 @@ src/
 - 所有 `.h/.cpp` 保存为 **UTF-8**，MSVC 编译选项 `/utf-8`；源代码中文字符串统一用 `L"..."` 宽字面量；
 - 编译选项：`/std:c++17 /W4 /permissive- /utf-8`，禁用 `strcpy/sprintf/scanf` 等不安全函数的使用；
 - 目标平台：`x64`；Windows 10 1809+（目标 Windows 11 25H2）；
-- 数据层通过 Windows SDK 自带的 `winsqlite3`（SQLite 3.43.2）访问数据库，头文件 `<winsqlite/winsqlite3.h>`，链接 `winsqlite3.lib`；不引入额外源码或 DLL，数据库访问集中在 `src/data/database.cpp`，后续如需脱离系统 DLL 可替换为 amalgamation 而接口不变；
+- 数据层通过 Windows SDK 自带的 `winsqlite3`（SDK 头文件标注 3.43.2，系统 DLL 实测 3.53.4）访问数据库，头文件 `<winsqlite/winsqlite3.h>`，链接 `winsqlite3.lib`；不引入额外源码或 DLL，数据库访问集中在 `src/data/database.cpp`，后续如需脱离系统 DLL 可替换为 amalgamation 而接口不变；
 - 应用服务集中声明在 `src/app/services.h`、实现在 `src/app/services.cpp`（M2 阶段保持单文件，规模变大后再按服务拆分）。
 
 ## 7. 关键数据流示例：月度结算

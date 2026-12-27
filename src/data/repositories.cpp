@@ -439,7 +439,7 @@ bool EmployeeRepository::insert(const core::Employee& employee, std::string& err
     }
     const char* sql =
         "INSERT INTO employees(id, id_card, name, gender, position_level, active, created_at, updated_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))";
+        "VALUES(?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
     Statement st;
     if (!prepareStatement(db, sql, st, error)) {
         error = u8"新增员工失败：" + error;
@@ -463,7 +463,7 @@ bool EmployeeRepository::update(const core::Employee& employee, std::string& err
     // 工号为主键不可修改，WHERE 条件只按工号定位
     const char* sql =
         "UPDATE employees SET id_card = ?, name = ?, gender = ?, position_level = ?, active = ?, "
-        "updated_at = datetime('now','localtime') WHERE id = ?";
+        "updated_at = CURRENT_TIMESTAMP WHERE id = ?";
     Statement st;
     if (!prepareStatement(db, sql, st, error)) {
         error = u8"修改员工失败：" + error;
@@ -491,7 +491,7 @@ bool EmployeeRepository::setActive(const std::string& id, bool active, std::stri
     if (!db) {
         return false;
     }
-    const char* sql = "UPDATE employees SET active = ?, updated_at = datetime('now','localtime') WHERE id = ?";
+    const char* sql = "UPDATE employees SET active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?";
     Statement st;
     if (!prepareStatement(db, sql, st, error)) {
         error = u8"更新员工在职状态失败：" + error;
@@ -620,10 +620,10 @@ bool AttendanceRepository::upsert(const core::AttendanceRecord& record, std::str
     // 同一员工同一天唯一：冲突时更新状态/时间/备注，保留原 created_at
     const char* sql =
         "INSERT INTO attendance(employee_id, work_date, status, late_start, early_end, note, created_at, updated_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime')) "
+        "VALUES(?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
         "ON CONFLICT(employee_id, work_date) DO UPDATE SET "
         "status = excluded.status, late_start = excluded.late_start, early_end = excluded.early_end, "
-        "note = excluded.note, updated_at = datetime('now','localtime')";
+        "note = excluded.note, updated_at = CURRENT_TIMESTAMP";
     Statement st;
     if (!prepareStatement(db, sql, st, error)) {
         error = u8"保存考勤记录失败：" + error;
@@ -975,7 +975,7 @@ bool PayrollRepository::insert(const core::PayrollItem& item, std::string& error
     const char* sql =
         "INSERT INTO payroll(period, employee_id, base_salary, late_early_count, deduction, "
         "weekend_overtime_days, holiday_overtime_days, overtime_pay, bonus_level, bonus, total, generated_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))";
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)";
     Statement st;
     if (!prepareStatement(db, sql, st, error)) {
         error = u8"保存月度薪酬失败：" + error;

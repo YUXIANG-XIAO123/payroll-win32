@@ -26,7 +26,7 @@
 
 ### M2 · 核心业务、数据层与测试
 
-- [x] SQLite 方案确定：使用 Windows SDK 自带 `winsqlite3`（SQLite 3.43.2，系统 DLL，`winsqlite3.lib`；sqlite.org 直连超时，故不引入 amalgamation）
+- [x] SQLite 方案确定：使用 Windows SDK 自带 `winsqlite3`（SDK 头文件 3.43.2，系统 DLL 实测 3.53.4；sqlite.org 直连超时，故不引入 amalgamation）
 - [x] `core`：Employee / AttendanceRecord / PayrollItem / Complaint 模型与金额规则（M1 已完成，289 项检查通过）
 - [x] `data`：SQLite 封装、事务 RAII、建表/初始化数据、各 Repository、Online Backup（`src/data` 已实现）
 - [x] `app`：EmployeeService / AttendanceService / PayrollService / ComplaintService / ReportService（`src/app/services.cpp` 已实现）

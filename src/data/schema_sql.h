@@ -27,8 +27,8 @@ CREATE TABLE IF NOT EXISTS employees (
     gender         TEXT NOT NULL CHECK (gender IN ('男', '女', '其他')),
     position_level INTEGER NOT NULL,
     active         INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-    created_at     TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    updated_at     TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    created_at     TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    updated_at     TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
     FOREIGN KEY (position_level) REFERENCES salary_levels(level) ON UPDATE CASCADE
 );
 
@@ -45,8 +45,8 @@ CREATE TABLE IF NOT EXISTS attendance (
     late_start  TEXT,
     early_end   TEXT,
     note        TEXT NOT NULL DEFAULT '',
-    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    created_at  TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    updated_at  TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
     UNIQUE (employee_id, work_date),
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
 );
@@ -83,14 +83,14 @@ CREATE TABLE IF NOT EXISTS payroll (
     bonus_level           INTEGER,
     bonus                 REAL NOT NULL DEFAULT 0 CHECK (bonus >= 0),
     total                 REAL NOT NULL,
-    generated_at          TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    generated_at          TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
     PRIMARY KEY (period, employee_id),
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    at         TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    at         TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
     actor_role TEXT NOT NULL,
     action     TEXT NOT NULL,
     detail     TEXT NOT NULL DEFAULT ''

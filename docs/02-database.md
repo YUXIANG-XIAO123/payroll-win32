@@ -4,7 +4,7 @@
 
 - 单文件数据库 `payroll.db`，开启外键约束与 WAL 日志模式；
 - 金额使用 `REAL`（业务为人民币元、两位小数），显示与导出统一格式化为两位小数；
-- 日期使用 `TEXT`：日期 `YYYY-MM-DD`，月份 `YYYY-MM`，时间戳 `YYYY-MM-DD HH:MM:SS`；
+- 日期使用 `TEXT`：日期 `YYYY-MM-DD`，月份 `YYYY-MM`，时间戳 `YYYY-MM-DD HH:MM:SS`（SQLite `CURRENT_TIMESTAMP`，UTC；winsqlite3 不支持 `datetime('now','localtime')` 的 localtime）；
 - 历史数据不做物理删除：员工采用 `active` 软删除；考勤/薪酬保留历史；
 - 结构变更通过 `PRAGMA user_version` 管理版本，迁移脚本放 `db/migrations/`。
 
@@ -36,8 +36,8 @@
 | `gender` | TEXT | NOT NULL CHECK | 男/女/其他 |
 | `position_level` | INTEGER | NOT NULL, FK → `salary_levels.level` | 职位级别 1–10 |
 | `active` | INTEGER | NOT NULL DEFAULT 1 CHECK(0/1) | 在职 1 / 离职 0 |
-| `created_at` | TEXT | NOT NULL DEFAULT (datetime('now','localtime')) | 创建时间 |
-| `updated_at` | TEXT | NOT NULL DEFAULT (datetime('now','localtime')) | 更新时间 |
+| `created_at` | TEXT | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
+| `updated_at` | TEXT | NOT NULL DEFAULT CURRENT_TIMESTAMP | 更新时间 |
 
 索引：`idx_employees_name(name)`、`idx_employees_active(active)`。
 
