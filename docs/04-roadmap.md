@@ -30,7 +30,7 @@
 - [x] `core`：Employee / AttendanceRecord / PayrollItem / Complaint 模型与金额规则（M1 已完成，289 项检查通过）
 - [x] `data`：SQLite 封装、事务 RAII、建表/初始化数据、各 Repository、Online Backup（`src/data` 已实现）
 - [x] `app`：EmployeeService / AttendanceService / PayrollService / ComplaintService / ReportService（`src/app/services.cpp` 已实现）
-- [x] 核心单测（工资、扣款、加班、奖励等级、舍入边界）+ 数据层/服务层集成测试全绿（2026-12-27：`PayrollCoreTests` 289 项、`PayrollM2Tests` 数据层通过 + 服务层 386 项 0 失败）
+- [x] 核心单测（工资、扣款、加班、奖励等级、舍入边界）+ 数据层/服务层集成测试全绿（2026-12-27：`PayrollCoreTests` 289 项、`PayrollM2Tests` 数据层通过 + 服务层 456 项 0 失败（含登录/账号用例））
 - [x] 旧版 txt 数据导入工具（`scripts/import_legacy.py`，样例数据与 SQL 输出已验证）与迁移报告
 - **DoD**：给定样例的结算结果与需求第 4.5 节一致；数据库唯一/外键/事务测试通过
 
