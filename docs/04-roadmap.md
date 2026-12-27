@@ -10,7 +10,7 @@
 - [x] 需求规格 / 数据库设计 / 架构设计 / 路线图
 - [x] `db/schema.sql` 初版
 - [x] GitHub 远端建仓并推送首个提交（2026-12-26，公开仓库 `YUXIANG-XIAO123/payroll-win32`）
-- 备份：旧工程 `D:\EmployeeAttendanceSystem`、`D:\EmployeeSystem` 保持只读，不修改
+- 备份：旧工程（`EmployeeAttendanceSystem`、`EmployeeSystem` 两个目录）保持只读，不修改
 
 ### M1 · 工程骨架（2026-12-26 完成，DPI 多倍率待抽测）
 
